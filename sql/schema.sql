@@ -40,6 +40,9 @@ CREATE TABLE IF NOT EXISTS tasks (
     UNIQUE (run_id, task_id)
 );
 
+-- Keep fencing internal to storage. Existing volumes also run this migration on startup.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS lease_epoch BIGINT NOT NULL DEFAULT 0;
+
 -- 3. Step-Level Checkpoints & Idempotent Execution Traces
 CREATE TABLE IF NOT EXISTS step_traces (
     id                  BIGSERIAL PRIMARY KEY,

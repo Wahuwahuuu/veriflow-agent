@@ -98,3 +98,47 @@ async def test_failed_benchmark_always_stops(monkeypatch):
     with pytest.raises(TimeoutError):
         await bench_perf._measure_pool(None, "warm_steady", 1)
     assert not pool.started
+
+
+def test_explain_uses_root_buffers_once_and_counts_scan_filters():
+    child = {
+        "Node Type": "Seq Scan",
+        "Shared Hit Blocks": 90,
+        "Actual Loops": 2,
+        "Rows Removed by Filter": 25,
+    }
+    root = {
+        "Node Type": "Limit",
+        "Shared Hit Blocks": 92,
+        "Shared Read Blocks": 1,
+        "Plans": [child],
+        "Actual Rows": 20,
+        "Actual Loops": 1,
+    }
+    stats = bench_perf.summarize_plan({"Plan": root, "Execution Time": 1.56})
+    assert stats["shared_hit"] == 92
+    assert stats["shared_read"] == 1 and stats["local_read"] == 0
+    assert stats["rows_removed_by_filter"] == 50
+    assert stats["nodes"] == ["Limit", "Seq Scan"]
+
+
+def test_pg_benchmark_refuses_empty_work_without_connecting():
+    with pytest.raises(ValueError):
+        bench_perf.bench_postgres_index(0, 0)
+
+
+def test_pg_benchmark_rolls_back_isolated_schema_on_failure(infra, monkeypatch):
+    import psycopg
+
+    created = []
+
+    def fail(conn, trials):
+        created.append(conn.execute("SELECT current_schema()").fetchone()[0])
+        raise RuntimeError("injected measurement failure")
+
+    monkeypatch.setattr(bench_perf, "_measure_pg", fail)
+    with pytest.raises(RuntimeError, match="injected measurement"):
+        bench_perf.bench_postgres_index(6000, 2)
+    assert created[0].startswith("vf_bench_")
+    with psycopg.connect(infra.cfg.veriflow_database_url) as conn:
+        assert conn.execute("SELECT to_regnamespace(%s)", (created[0],)).fetchone() == (None,)

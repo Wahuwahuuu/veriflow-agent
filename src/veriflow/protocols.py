@@ -6,6 +6,10 @@ MUST preserve these contracts.
 
 from __future__ import annotations
 
+import json
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Protocol, runtime_checkable
 
 from veriflow.schemas import (
@@ -99,6 +103,81 @@ class TaskQueue(Protocol):
     async def acquire_lock(self, key: str, owner: str, ttl_sec: int = 60) -> bool: ...
     async def release_lock(self, key: str, owner: str) -> None: ...
     async def allow_request(self, bucket: str, limit: int, window_sec: int) -> bool: ...
+
+
+class LeaseLost(RuntimeError):
+    """The delivery or its database execution epoch no longer belongs to this attempt."""
+
+
+class CheckpointConflict(RuntimeError):
+    """The same logical checkpoint was submitted with a different payload."""
+
+
+@runtime_checkable
+class CheckpointStore(StateStore, Protocol):
+    """Atomic trace + task snapshots. Epoch zero is reserved for inline work."""
+
+    async def claim_task(
+        self,
+        task: TaskRecord,
+        *,
+        owns_lease: Callable[[], Awaitable[bool]] | None = None,
+    ) -> int: ...
+
+    async def commit_checkpoint(
+        self, task: TaskRecord, trace: StepTrace | None = None, *, epoch: int | None = None
+    ) -> TaskRecord: ...
+
+    async def finalize_run_if_ready(
+        self, run_id: str, *, task_id: str | None = None, epoch: int | None = None
+    ) -> RunRecord: ...
+
+
+def _freeze(value: object) -> object:
+    if isinstance(value, Mapping):
+        return MappingProxyType({k: _freeze(v) for k, v in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze(v) for v in value)
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    raise TypeError("Delivery payload must be JSON data")
+
+
+@dataclass(frozen=True, slots=True)
+class Delivery:
+    """Immutable receipt for one attempt. Never share a mutable job with the queue."""
+
+    message_id: str
+    payload: Mapping[str, object]
+    consumer: str
+    lease_token: str = field(repr=False)
+    ttl_sec: float
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "payload", _freeze(self.payload))
+
+    def copy_payload(self) -> dict[str, object]:
+        """Keep the legacy dequeue result mutable, including nested JSON values."""
+        return dict(json.loads(json.dumps(self.payload, default=dict)))
+
+    @property
+    def lock_key(self) -> str:
+        if "run_id" in self.payload and "task_id" in self.payload:
+            return f"{self.payload['run_id']}:{self.payload['task_id']}"
+        return f"message:{self.message_id}"
+
+
+@runtime_checkable
+class ReliableTaskQueue(TaskQueue, Protocol):
+    """At-least-once delivery with a renewable, attempt-specific receipt."""
+
+    async def reserve(
+        self, consumer: str, *, timeout_sec: float = 1.0, ttl_sec: float = 120
+    ) -> Delivery | None: ...
+
+    async def renew(self, delivery: Delivery) -> bool: ...
+
+    async def ack(self, delivery: Delivery) -> bool: ...
 
 
 @runtime_checkable

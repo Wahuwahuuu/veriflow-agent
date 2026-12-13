@@ -1,3 +1,4 @@
+.PHONY: test-infra test-chaos bench-pg m3-verify
 .PHONY: sync-eval build-manifest bench-docker test-docker
 .PHONY: help sync lint typecheck test check check-api serve worker smoke infra-up infra-down sandbox-build bench
 
@@ -5,6 +6,10 @@ UV ?= uv
 TRIALS ?= 20
 
 help:
+	@echo '  make test-infra     Require live PostgreSQL + Redis and middleware contract tests'
+	@echo '  make test-chaos     Run seven worker fault scenarios with real Docker and no model credentials'
+	@echo '  make bench-pg       Benchmark a disposable 100k-row PostgreSQL schema'
+	@echo '  make m3-verify      Start Compose services and run all middleware gates'
 	@echo '  make sync-eval      Install locked development and evaluation dependencies'
 	@echo '  make test-docker    Require the live Docker integration suite'
 	@echo '  make build-manifest Verify reference solutions and build the public manifest'
@@ -55,7 +60,7 @@ worker:
 	bash scripts/with_env.sh $(UV) run veriflow worker
 
 infra-up:
-	docker compose up -d postgres redis
+	docker compose up -d --wait postgres redis
 
 infra-down:
 	docker compose down
@@ -74,3 +79,18 @@ bench-docker:
 
 bench:
 	$(UV) run --no-sync python scripts/bench_perf.py --mode sqlite-sql
+
+test-infra:
+	VERIFLOW_REQUIRE_INFRA=1 $(UV) run --no-sync pytest -vvs --tb=short tests/test_postgres_store.py tests/test_redis_queue.py tests/test_worker.py tests/test_bench_perf.py
+
+test-chaos:
+	VERIFLOW_REQUIRE_INFRA=1 $(UV) run --no-sync pytest -vvs --tb=short tests/test_chaos_sigkill.py
+
+bench-pg:
+	$(UV) run --no-sync python scripts/bench_perf.py --mode pg-sql --rows 100000 --trials 100
+
+m3-verify: infra-up
+	VERIFLOW_REQUIRE_DOCKER=1 $(MAKE) check
+	$(MAKE) test-infra
+	$(MAKE) test-chaos
+	$(MAKE) bench-pg

@@ -9,6 +9,8 @@ import pytest
 from veriflow.config import Settings
 from veriflow.schemas import LLMResponse, LLMUsage
 
+pytest_plugins = ["tests.middleware"]
+
 
 class ScriptedLLMProvider:
     """Deterministic fake LLM provider returning queued replies and recording calls."""

@@ -21,7 +21,30 @@ from veriflow.schemas import (
     RunRecord,
     StepTrace,
     TaskRecord,
+    TaskStatus,
 )
+
+
+async def _dispatch_missing(container: RuntimeContainer, run: RunRecord) -> None:
+    """Replay missing submissions on API startup after a partial Redis publish."""
+    # Redis deduplicates by dispatch_key even if a pending message is redelivered.
+    existing = {
+        t.task_id
+        for t in await container.store.list_tasks(run.run_id)
+        if t.status in (TaskStatus.SUCCEEDED, TaskStatus.FAILED)
+    }
+    for task_id in run.config_json["task_ids"]:
+        if task_id not in existing:
+            await container.queue.enqueue(
+                {
+                    "run_id": run.run_id,
+                    "task_id": task_id,
+                    "dispatch_key": f"{run.run_id}:{task_id}",
+                    "mode": run.mode.value,
+                    "max_steps": run.config_json["max_steps"],
+                    "rsi_version": run.rsi_version,
+                }
+            )
 
 
 def create_app(
@@ -35,6 +58,15 @@ def create_app(
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await container.startup()
         try:
+            # Prefer filtering in SQL so old interrupted publishes survive long run histories.
+            unfinished = getattr(container.store, "list_unfinished_runs", None)
+            runs = await unfinished() if unfinished else await container.store.list_runs()
+            for run in runs:
+                if (
+                    run.status in ("running", "queued")
+                    and run.config_json.get("dispatch") == "queue"
+                ):
+                    await _dispatch_missing(container, run)
             yield
         finally:
             await container.shutdown()
@@ -119,17 +151,15 @@ def create_app(
             config_json={
                 "max_steps": req.max_steps,
                 "task_ids": [t.task_id for t in selected],
+                "dispatch": "inline" if req.execute_inline else "queue",
             },
         )
+        runner = container.eval_runner
+        if req.execute_inline and runner is None:
+            raise HTTPException(status_code=503, detail="LLM provider not configured")
         await container.store.create_run(run)
 
-        if req.execute_inline:
-            if container.eval_runner is None:
-                raise HTTPException(
-                    status_code=503,
-                    detail="LLM provider not configured; check `.env.local`.",
-                )
-            runner = container.eval_runner
+        if req.execute_inline and runner is not None:
             background_tasks.add_task(
                 runner.execute_batch,
                 tasks=selected,
@@ -140,16 +170,7 @@ def create_app(
                 run_id=run_id,
             )
         else:
-            for t in selected:
-                await container.queue.enqueue(
-                    {
-                        "run_id": run_id,
-                        "task_id": t.task_id,
-                        "mode": req.mode.value,
-                        "max_steps": req.max_steps,
-                        "rsi_version": req.rsi_version,
-                    }
-                )
+            await _dispatch_missing(container, run)
         return run
 
     @app.get("/api/v1/runs/{run_id}")

@@ -338,3 +338,78 @@ async def test_infrastructure_failure_is_not_a_candidate_failure(local_settings)
         assert not any(t.phase == StepPhase.REPAIR for t in traces)
     finally:
         await store.close()
+
+
+@pytest.mark.parametrize(
+    ("cut", "model_calls"),
+    [
+        ("0:generate", 1),
+        ("0:self_test", 2),
+        ("1:self_test", 2),
+        ("1:repair", 3),
+        ("2:self_test", 3),
+        ("VERIFYING", 3),
+    ],
+)
+async def test_restart_from_every_committed_phase_preserves_usage_and_latency(
+    local_settings, cut, model_calls
+):
+    """A fresh engine must neither spend nor run the sandbox for an already saved phase."""
+
+    class InterruptStore(SQLiteStateStore):
+        async def commit_checkpoint(self, task, trace=None, **kwargs):
+            label = f"{trace.step_idx}:{trace.phase.value}" if trace else task.status.value
+            if label == cut:
+                task.total_latency_ms = 12_000.0
+            saved = await super().commit_checkpoint(task, trace, **kwargs)
+            if label == cut:
+                raise InterruptedError(cut)
+            return saved
+
+    task = get_builtin_smoke_tasks()[0]
+    llm = ScriptedLLMProvider(["initial=True", PUBLIC_SUITE, "corrected=True"])
+    sandbox = AsyncMock()
+    ok = SandboxResult(passed=True, exit_code=0)
+    sandbox.execute.side_effect = [
+        SandboxResult(
+            passed=False,
+            exit_code=1,
+            stderr="ValueError: bad shape",
+            error_category=FailureCategory.TYPE_OR_VALUE,
+        ),
+        ok,
+        ok,
+    ]
+    params = dict(run_id="restart", task=task, mode=RunMode.HARNESS)
+
+    def engine(store):
+        return HarnessEngine(settings=local_settings, store=store, sandbox=sandbox, llm=llm)
+
+    db = InterruptStore(local_settings.veriflow_sqlite_path)
+    await db.init()
+    try:
+        await db.create_run(RunRecord(run_id="restart", mode=RunMode.HARNESS, model_name="fake"))
+        with pytest.raises(InterruptedError, match=cut):
+            await engine(db).execute_task(**params)
+        assert len(llm.calls) == model_calls
+        before = await db.list_steps("restart")
+    finally:
+        await db.close()
+    db = SQLiteStateStore(local_settings.veriflow_sqlite_path)
+    await db.init()
+    try:
+        record = await engine(db).execute_task(**params)
+        assert record.status == TaskStatus.SUCCEEDED
+        assert record.total_latency_ms >= 12_000.0
+        assert (
+            record.total_prompt_tokens,
+            record.total_completion_tokens,
+            record.total_cost_usd,
+        ) == (300, 150, 0.0003)
+        assert len(llm.calls) == 3 and sandbox.execute.await_count == 3
+        after = await db.list_steps("restart")
+        assert len(after) == 6 and after[: len(before)] == before
+        assert after[3].phase == StepPhase.REPAIR and after[3].step_idx == 1
+        assert after[4].code_snapshot == record.final_code == "corrected=True\n"
+    finally:
+        await db.close()

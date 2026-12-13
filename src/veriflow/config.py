@@ -7,9 +7,9 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,7 +25,37 @@ class SandboxSettings(BaseSettings):
     veriflow_sandbox_pids_limit: int = Field(default=64, ge=16, le=512)
 
 
-class Settings(SandboxSettings):
+class StorageSettings(BaseSettings):
+    """No dotenv or model secrets. An explicit service URL takes precedence."""
+
+    # --- Runtime Mode & Backends ---
+    veriflow_mode: Literal["local", "production"] = Field(default="local")
+    veriflow_store_backend: Literal["auto", "sqlite", "postgres"] = Field(default="auto")
+    veriflow_queue_backend: Literal["auto", "memory", "redis"] = Field(default="auto")
+    veriflow_sandbox_backend: Literal["auto", "local", "docker"] = Field(default="auto")
+
+    veriflow_pg_host_port: int = Field(default=5432, ge=1, le=65535)
+    veriflow_redis_host_port: int = Field(default=6379, ge=1, le=65535)
+
+    # --- Storage & Broker ---
+    veriflow_sqlite_path: Path = Field(default=Path("data/veriflow.db"))
+    veriflow_database_url: str = Field(
+        default="postgresql://veriflow:veriflow@localhost:5432/veriflow"
+    )
+    veriflow_redis_url: str = Field(default="redis://localhost:6379/0")
+
+    @model_validator(mode="after")
+    def _compose_ports(self) -> Self:
+        if "veriflow_database_url" not in self.model_fields_set:
+            self.veriflow_database_url = self.veriflow_database_url.replace(
+                "@localhost:5432/", f"@127.0.0.1:{self.veriflow_pg_host_port}/"
+            )
+        if "veriflow_redis_url" not in self.model_fields_set:
+            self.veriflow_redis_url = f"redis://127.0.0.1:{self.veriflow_redis_host_port}/0"
+        return self
+
+
+class Settings(SandboxSettings, StorageSettings):
     """Typed runtime configuration loaded from env vars and optional `.env.local`."""
 
     model_config = SettingsConfigDict(
@@ -34,19 +64,6 @@ class Settings(SandboxSettings):
         extra="ignore",
         case_sensitive=False,
     )
-
-    # --- Runtime Mode & Backends ---
-    veriflow_mode: Literal["local", "production"] = Field(default="local")
-    veriflow_store_backend: Literal["auto", "sqlite", "postgres"] = Field(default="auto")
-    veriflow_queue_backend: Literal["auto", "memory", "redis"] = Field(default="auto")
-    veriflow_sandbox_backend: Literal["auto", "local", "docker"] = Field(default="auto")
-
-    # --- Storage & Broker ---
-    veriflow_sqlite_path: Path = Field(default=Path("data/veriflow.db"))
-    veriflow_database_url: str = Field(
-        default="postgresql://veriflow:veriflow@localhost:5432/veriflow"
-    )
-    veriflow_redis_url: str = Field(default="redis://localhost:6379/0")
 
     # --- Harness & Circuit Breaker Guardrails ---
     veriflow_max_steps: int = Field(default=4, ge=1, le=12)

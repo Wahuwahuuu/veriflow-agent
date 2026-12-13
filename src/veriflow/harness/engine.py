@@ -6,6 +6,7 @@ import hashlib
 import logging
 import re
 import time
+from dataclasses import dataclass
 
 from veriflow.config import Settings
 from veriflow.context.compressor import (
@@ -37,7 +38,13 @@ from veriflow.observability.metrics import (
     REPAIR_REQUESTS_TOTAL,
     TASK_OUTCOMES_TOTAL,
 )
-from veriflow.protocols import LLMProvider, SandboxBackend, StateStore
+from veriflow.protocols import (
+    CheckpointConflict,
+    CheckpointStore,
+    LLMProvider,
+    SandboxBackend,
+    StateStore,
+)
 from veriflow.schemas import (
     BenchmarkTask,
     ExperienceRule,
@@ -58,6 +65,52 @@ def make_idempotency_key(
     payload_hash = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
     raw = f"{run_id}|{task_id}|{step_idx}|{phase.value}|{payload_hash}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+@dataclass(slots=True)
+class _Attempt:
+    """One invocation, never shared between tasks running on the same engine."""
+
+    store: StateStore
+    record: TaskRecord
+    epoch: int | None
+    started: float
+    prior_ms: float
+
+    async def save(self, trace: StepTrace | None = None) -> None:
+        self.record.total_latency_ms = round(
+            self.prior_ms + (time.perf_counter() - self.started) * 1000, 2
+        )
+        if isinstance(self.store, CheckpointStore):
+            self.record = await self.store.commit_checkpoint(self.record, trace, epoch=self.epoch)
+            return
+        # Legacy third-party inline stores only. Queued execution requires the subprotocol.
+        if self.epoch is not None:
+            raise TypeError("Fenced execution requires a checkpoint store")
+        if trace is not None:
+            await self.store.record_step(trace)
+        await self.store.upsert_task(self.record)
+
+
+def next_phase(
+    steps: dict[tuple[int, StepPhase], StepTrace], mode: RunMode
+) -> tuple[int, StepPhase]:
+    """Resume from completed phase pairs. REPAIR includes the stop checks before sending."""
+    if (0, StepPhase.GENERATE) not in steps:
+        return 0, StepPhase.GENERATE
+    if mode == RunMode.ZERO_SHOT:
+        return 1, StepPhase.BLIND_VERIFY
+    if (0, StepPhase.SELF_TEST) not in steps:
+        return 0, StepPhase.SELF_TEST
+    step = 1
+    while (step, StepPhase.REPAIR) in steps:
+        step += 1
+    test = steps.get((step, StepPhase.SELF_TEST))
+    if test is None:
+        return step, StepPhase.SELF_TEST
+    if test.passed:
+        return step + 1, StepPhase.BLIND_VERIFY
+    return step, StepPhase.REPAIR
 
 
 class HarnessEngine:
@@ -94,10 +147,12 @@ class HarnessEngine:
         max_steps: int | None = None,
         experiences: list[ExperienceRule] | None = None,
         crash_after_step: int | None = None,
+        epoch: int | None = None,
     ) -> TaskRecord:
         """Run or resume a single benchmark task end-to-end.
 
         Args:
+            epoch: Database fence assigned by the worker. Inline evaluations omit it.
             crash_after_step: Chaos-testing hook ONLY. Raises RuntimeError right after
                 checkpointing the specified step so tests can verify lossless resume.
         """
@@ -114,6 +169,7 @@ class HarnessEngine:
                 experiences=experiences or [],
                 crash_after_step=crash_after_step,
                 t_start=t_start,
+                epoch=epoch,
             )
         finally:
             run_id_var.reset(tok_run)
@@ -129,6 +185,7 @@ class HarnessEngine:
         experiences: list[ExperienceRule],
         crash_after_step: int | None,
         t_start: float,
+        epoch: int | None,
     ) -> TaskRecord:
         run = await self._store.get_run(run_id)
         if run is None or run.dataset_split != task.split:
@@ -144,14 +201,21 @@ class HarnessEngine:
             max_steps=max_steps,
             worker_id=self._worker_id,
         )
-        record.status = TaskStatus.RUNNING
-        record.worker_id = self._worker_id
-        await self._store.upsert_task(record)
-        if not record.circuit_reason:
+        if epoch is not None and not isinstance(self._store, CheckpointStore):
+            raise TypeError("Fenced execution requires a checkpoint store")
+        if epoch is None:
+            record.worker_id = self._worker_id
+        attempt = _Attempt(self._store, record, epoch, t_start, record.total_latency_ms)
+        prior = await self._store.list_steps(run_id, task.task_id)
+        blind = next((s for s in prior if s.phase == StepPhase.BLIND_VERIFY), None)
+        online = [s for s in prior if s.phase != StepPhase.BLIND_VERIFY]
+        if record.status != TaskStatus.VERIFYING and blind is None and not record.circuit_reason:
+            record.status = TaskStatus.RUNNING
+            await attempt.save()
             try:
-                # Keep the online loop structurally independent of the private suite and solution.
                 await self._solve(
-                    record,
+                    attempt,
+                    online,
                     task.instruct_prompt,
                     task.entry_point,
                     mode,
@@ -159,23 +223,26 @@ class HarnessEngine:
                     crash_after_step,
                 )
             except BudgetExceeded as exc:
-                record.circuit_reason = trip(str(exc)).reason
+                attempt.record.circuit_reason = trip(str(exc)).reason
 
-        record.status = TaskStatus.VERIFYING
-        await self._store.upsert_task(record)
-        verify_step_idx = record.current_step + 1
-        verify_idem_key = make_idempotency_key(
-            run_id, task.task_id, verify_step_idx, StepPhase.BLIND_VERIFY, record.final_code
+        if attempt.record.status != TaskStatus.VERIFYING:
+            attempt.record.status = TaskStatus.VERIFYING
+            await attempt.save()
+        record = attempt.record
+        step = record.current_step + 1
+        key = make_idempotency_key(
+            run_id, task.task_id, step, StepPhase.BLIND_VERIFY, record.final_code
         )
-        verify_trace = await self._store.get_step_by_idempotency_key(verify_idem_key)
-        if verify_trace is None:
+        if blind is not None and blind.idempotency_key != key:
+            raise CheckpointConflict("Blind checkpoint does not match the candidate")
+        if blind is None:
             score = await blind_verify(task, record.final_code, self._sandbox)
-            verify_trace = StepTrace(
+            blind = StepTrace(
                 run_id=run_id,
                 task_id=task.task_id,
-                step_idx=verify_step_idx,
+                step_idx=step,
                 phase=StepPhase.BLIND_VERIFY,
-                idempotency_key=verify_idem_key,
+                idempotency_key=key,
                 code_snapshot="",
                 exit_code=score.exit_code,
                 passed=score.passed,
@@ -183,25 +250,23 @@ class HarnessEngine:
                 error_signature=score.error_type if isinstance(score, EvolutionScore) else "",
                 sandbox_ms=score.duration_ms,
             )
-            await self._store.record_step(verify_trace)
-
-        record.final_passed = verify_trace.passed
-        record.total_latency_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
-        record.status = TaskStatus.SUCCEEDED if verify_trace.passed else TaskStatus.FAILED
-        record.failure_category = (
-            FailureCategory.NONE if verify_trace.passed else verify_trace.error_category
-        )
-        await self._store.upsert_task(record)
+            new_trace: StepTrace | None = blind
+        else:
+            new_trace = None  # Legacy trace committed separately from its terminal summary.
+        record.final_passed = blind.passed
+        record.status = TaskStatus.SUCCEEDED if blind.passed else TaskStatus.FAILED
+        record.failure_category = FailureCategory.NONE if blind.passed else blind.error_category
+        await attempt.save(new_trace)
         TASK_OUTCOMES_TOTAL.labels(
             mode=mode.value,
             status=record.status.value,
             failure_category=record.failure_category.value,
         ).inc()
-        return record
+        return attempt.record
 
     async def _generate(
         self,
-        record: TaskRecord,
+        attempt: _Attempt,
         step: int,
         phase: StepPhase,
         messages: list[dict[str, str]],
@@ -211,8 +276,9 @@ class HarnessEngine:
         thinking: bool = False,
         previous: str = "",
         entry_point: str = "",
-    ) -> str:
+    ) -> StepTrace:
         """One metered model request, shared by all three online phases."""
+        record = attempt.record
         estimated = estimated_request_tokens(messages, max_tokens)
         quote = estimate_cost_usd(model, estimated - max_tokens, max_tokens)
         used = record.total_prompt_tokens + record.total_completion_tokens
@@ -261,24 +327,22 @@ class HarnessEngine:
             ttft_ms=response.ttft_ms,
             model_used=response.model,
         )
-        await self._store.record_step(trace)
         record.total_prompt_tokens += usage.prompt_tokens
         record.total_completion_tokens += usage.completion_tokens
         record.total_cost_usd = round(record.total_cost_usd + usage.estimated_cost_usd, 6)
         if phase != StepPhase.SELF_TEST:
             record.final_code = code
-        await self._store.upsert_task(record)
-        return code
+        await attempt.save(trace)
+        return trace
 
     async def _self_test(
-        self, record: TaskRecord, step: int, code: str, previous: str, tests: str
+        self, attempt: _Attempt, step: int, previous: str, tests: str
     ) -> StepTrace:
+        record = attempt.record
+        code = record.final_code
         key = make_idempotency_key(
             record.run_id, record.task_id, step, StepPhase.SELF_TEST, f"{code}\n---\n{tests}"
         )
-        cached = await self._store.get_step_by_idempotency_key(key)
-        if cached is not None:
-            return cached
         result = await self._sandbox.execute(code, tests)
         compact, signature = compress_traceback(result.stderr)
         trace = StepTrace(
@@ -303,7 +367,8 @@ class HarnessEngine:
             compact_stderr_chars=len(compact),
             sandbox_ms=result.duration_ms,
         )
-        await self._store.record_step(trace)
+        record.current_step = step
+        await attempt.save(trace)
         return trace
 
     @staticmethod
@@ -328,16 +393,16 @@ class HarnessEngine:
 
     async def _solve(
         self,
-        record: TaskRecord,
+        attempt: _Attempt,
+        prior: list[StepTrace],
         instruct_prompt: str,
         entry_point: str,
         mode: RunMode,
         experiences: list[ExperienceRule],
         crash_after_step: int | None,
     ) -> None:
-        prior = await self._store.list_steps(record.run_id, record.task_id)
-        # Step and task summary writes are separate. A worker can stop after the
-        # usage-bearing trace commits but before it updates the task totals.
+        record = attempt.record
+        # Backfill legacy checkpoints written before atomic trace + task commits.
         logged_input = sum(s.prompt_tokens for s in prior)
         logged_output = sum(s.completion_tokens for s in prior)
         if (
@@ -354,125 +419,110 @@ class HarnessEngine:
                 ),
                 6,
             )
-        checkpoints = {(s.step_idx, s.phase): s for s in prior}
-        generated = checkpoints.get((0, StepPhase.GENERATE))
-        if generated:
-            code = generated.code_snapshot
-        else:
-            code = await self._generate(
-                record,
-                0,
-                StepPhase.GENERATE,
-                build_initial_codegen_messages(instruct_prompt, experiences),
-                model=self._settings.openai_model,
-            )
-        record.final_code = code
-        if crash_after_step == 0:
-            raise RuntimeError("CHAOS_INJECTED_CRASH_AFTER_STEP_0")
-        if mode == RunMode.ZERO_SHOT:
-            return
-
-        suite = checkpoints.get((0, StepPhase.SELF_TEST))
-        tests = (
-            check_self_test(suite.code_snapshot, entry_point).code
-            if suite
-            else await self._generate(
-                record,
-                0,
-                StepPhase.SELF_TEST,
-                build_selftest_messages(instruct_prompt),
-                model=self._settings.openai_model,
-                max_tokens=SELFTEST_MAX_TOKENS,
-                entry_point=entry_point,
-            )
-        )
-        if not tests:
-            record.circuit_reason = trip("invalid_self_test").reason
-            return
-
+        steps = {(s.step_idx, s.phase): s for s in prior}
         breaker = HarnessCircuitBreaker(
             max_tokens=self._settings.veriflow_max_tokens_per_task,
             max_cost_usd=self._settings.veriflow_max_cost_usd_per_task,
         )
-        # Only completed repair pairs seed the history. A pending failure is
-        # evaluated once below. Step zero created tests and never executed them.
+        # A pending failure will enter REPAIR once. Step 0 only generated the suite.
         history = [
             s
             for s in prior
             if s.phase == StepPhase.SELF_TEST
             and s.step_idx > 0
             and not s.passed
-            and (s.step_idx, StepPhase.REPAIR) in checkpoints
+            and (s.step_idx, StepPhase.REPAIR) in steps
         ]
-        history.sort(key=lambda s: s.step_idx)
         breaker.seed_from_history(
             [s.error_signature for s in history],
             last_code=history[-1].code_snapshot if history else "",
         )
-        previous = ""
-        for step in range(1, record.max_steps + 1):
-            repaired = checkpoints.get((step, StepPhase.REPAIR))
-            if repaired:
-                previous, code = code, repaired.code_snapshot
-                record.final_code = code
-                continue
-            trace = checkpoints.get((step, StepPhase.SELF_TEST))
-            if trace is None:
-                trace = await self._self_test(record, step, code, previous, tests)
-            record.current_step = step
-            record.final_code = code = trace.code_snapshot
-            await self._store.upsert_task(record)
-            if trace.passed:
-                break
-            if crash_after_step == step:
-                raise RuntimeError(f"CHAOS_INJECTED_CRASH_AFTER_STEP_{step}")
+        suite = steps.get((0, StepPhase.SELF_TEST))
+        tests = check_self_test(suite.code_snapshot, entry_point).code if suite else ""
+        for saved in prior:
+            if saved.phase != StepPhase.SELF_TEST or saved.step_idx > 0:
+                record.final_code = saved.code_snapshot
+                record.current_step = saved.step_idx
 
-            if trace.error_category == FailureCategory.SANDBOX_ERROR:
-                record.circuit_reason = trip("sandbox_error").reason
-                break
-            wrapped = self._diagnostic(trace)
-            # A broken test module cannot be repaired by rewriting the candidate.
-            # The sandbox compiles it separately from candidate.py.
-            if trace.error_category == FailureCategory.SYNTAX and re.search(
-                r'^  File "tests\.py", line \d+$', trace.stderr_raw, re.MULTILINE
-            ):
+        while True:
+            step, phase = next_phase(steps, mode)
+            record = attempt.record
+            if phase == StepPhase.BLIND_VERIFY:
+                return
+            if phase == StepPhase.GENERATE:
+                trace = await self._generate(
+                    attempt,
+                    0,
+                    phase,
+                    build_initial_codegen_messages(instruct_prompt, experiences),
+                    model=self._settings.openai_model,
+                )
+                if crash_after_step == 0:
+                    raise RuntimeError("CHAOS_INJECTED_CRASH_AFTER_STEP_0")
+            elif step == 0:
+                trace = await self._generate(
+                    attempt,
+                    0,
+                    phase,
+                    build_selftest_messages(instruct_prompt),
+                    model=self._settings.openai_model,
+                    max_tokens=SELFTEST_MAX_TOKENS,
+                    entry_point=entry_point,
+                )
+                tests = trace.code_snapshot
+            elif not tests:
                 record.circuit_reason = trip("invalid_self_test").reason
-                break
-            decision = breaker.check_budget(
-                record.total_prompt_tokens + record.total_completion_tokens, record.total_cost_usd
-            )
-            if not decision.tripped:
-                decision = breaker.check_step_progress(trace.error_signature, code)
-            if decision.tripped:
-                record.circuit_reason = decision.reason
-                break
-            if step >= record.max_steps:
-                break
-
-            enhanced = bool(decision.diagnostic_hint)
-            thinking = enhanced and self._settings.veriflow_enable_thinking_on_repair
-            model = (
-                self._settings.reasoning_model if enhanced else ""
-            ) or self._settings.openai_model
-            messages = build_repair_messages(
-                instruct_prompt=instruct_prompt,
-                current_code=code,
-                code_diff=trace.code_diff,
-                wrapped_sandbox_error=wrapped,
-                self_test_code=tests,
-                experiences=experiences,
-                diagnostic_hint=decision.diagnostic_hint,
-            )
-            previous, code = (
-                code,
-                await self._generate(
-                    record,
+                return
+            elif phase == StepPhase.SELF_TEST:
+                previous = steps[(step - 1, StepPhase.SELF_TEST)].code_snapshot if step > 1 else ""
+                trace = await self._self_test(attempt, step, previous, tests)
+                if not trace.passed and crash_after_step == step:
+                    raise RuntimeError(f"CHAOS_INJECTED_CRASH_AFTER_STEP_{step}")
+            else:
+                failed = steps[(step, StepPhase.SELF_TEST)]
+                if failed.error_category == FailureCategory.SANDBOX_ERROR:
+                    record.circuit_reason = trip("sandbox_error").reason
+                    return
+                wrapped = self._diagnostic(failed)
+                if failed.error_category == FailureCategory.SYNTAX and re.search(
+                    r'^  File "tests\.py", line \d+$', failed.stderr_raw, re.MULTILINE
+                ):
+                    record.circuit_reason = trip("invalid_self_test").reason
+                    return
+                decision = breaker.check_budget(
+                    record.total_prompt_tokens + record.total_completion_tokens,
+                    record.total_cost_usd,
+                )
+                if not decision.tripped:
+                    decision = breaker.check_step_progress(
+                        failed.error_signature, failed.code_snapshot
+                    )
+                if decision.tripped:
+                    record.circuit_reason = decision.reason
+                    return
+                if step >= record.max_steps:
+                    return
+                enhanced = bool(decision.diagnostic_hint)
+                model = (
+                    self._settings.reasoning_model if enhanced else ""
+                ) or self._settings.openai_model
+                messages = build_repair_messages(
+                    instruct_prompt=instruct_prompt,
+                    current_code=failed.code_snapshot,
+                    code_diff=failed.code_diff,
+                    wrapped_sandbox_error=wrapped,
+                    self_test_code=tests,
+                    experiences=experiences,
+                    diagnostic_hint=decision.diagnostic_hint,
+                )
+                trace = await self._generate(
+                    attempt,
                     step,
                     StepPhase.REPAIR,
                     messages,
                     model=model,
-                    thinking=thinking,
-                    previous=code,
-                ),
-            )
-            REPAIR_REQUESTS_TOTAL.labels(strategy="enhanced" if enhanced else "standard").inc()
+                    thinking=enhanced and self._settings.veriflow_enable_thinking_on_repair,
+                    previous=failed.code_snapshot,
+                )
+                REPAIR_REQUESTS_TOTAL.labels(strategy="enhanced" if enhanced else "standard").inc()
+            steps[(step, phase)] = trace

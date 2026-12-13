@@ -107,3 +107,79 @@ Each entry lists acquire wait / execution / total.
 | 20 | 290.450 / 177.054 / 608.291 | 4642.817 / 249.493 / 5121.576 | 0.016 / 180.756 / 325.008 |
 
 </details>
+
+# M3 worker recovery and PostgreSQL query plans
+
+Measured on 2026-12-13 PST on WSL2 x86_64 with Python 3.12.3, PostgreSQL 16.16, pgvector 1.0.0, Redis 7.4.9 and Docker Desktop Engine 29.5.2. The workers used the real Docker sandbox and an independent loopback model fixture. No commercial provider was called.
+
+## Reproduce the live gates
+
+Use the development dependencies and a locally built sandbox image. The two port overrides below reproduce the measured host. Compose binds both services to IPv4 loopback. The default host ports are 5432 and 6379. This host already used 5432 for a separate database and Windows excluded 6379 from binding.
+
+```sh
+make sync
+make sandbox-build
+export VERIFLOW_PG_HOST_PORT=15432 VERIFLOW_REDIS_HOST_PORT=16379
+VERIFLOW_REQUIRE_INFRA=1 make m3-verify
+docker ps -aq --filter label=veriflow.managed=true | wc -l
+```
+
+The combined target waits for Compose health, runs `make check`, then runs `make test-infra`, `make test-chaos` and `make bench-pg`. With the flag above the main pytest invocation also exercises the middleware cases. The two services stay up. Before creating test objects, the client checks the Compose port, database name and cluster identifier. Redis tests also compare the server run ID. Use the Compose defaults for the service URLs when reproducing these checks.
+
+## Worker recovery
+
+[The fault suite](../tests/test_chaos_sigkill.py) starts separate [worker processes](../tests/chaos_worker.py). A TCP server in the parent records each request before replying. It never deduplicates calls. Each run starts with an incorrect candidate and a public test that fails. One repair fixes the candidate. The expected six rows are generation, suite generation, a failed execution, repair, a passing execution and blind verification.
+
+| Fault or control | Committed rows at barrier | Requests before + after barrier | Observed ownership |
+| --- | ---: | ---: | --- |
+| SIGKILL after 0 GENERATE | 1 | 1 + 2 | B, epoch 2 |
+| SIGKILL after 0 SELF_TEST generation | 2 | 2 + 1 | B, epoch 2 |
+| SIGKILL after failed 1 SELF_TEST | 3 | 2 + 1 | B resumed at 1 REPAIR, epoch 2 |
+| SIGKILL after 1 REPAIR | 4 | 3 + 0 | B resumed at 2 SELF_TEST, epoch 2 |
+| SIGKILL after 3 BLIND_VERIFY before ACK | 6 | 3 + 0 | B confirmed the terminal result, epoch 2 |
+| Peer polling while A renewed for over two leases | 1 | 1 + 2 | A, one delivery |
+| Lease revoked during an active Docker execution | 2 | 2 + 1 | A cancelled, B took over at epoch 2 |
+
+All five kills returned signal status `-9`. All six takeovers kept the stream ID, increased the delivery count to two and rejected the old epoch and receipt. Each completed run had six distinct idempotency keys, six distinct phase slots, an unchanged committed prefix, three requests with zero repeated committed model calls, 450 synthetic tokens and a passing blind result. Each had zero pending entries, zero remaining stream entries and zero containers for the two labelled pools. The independent recorder saw 21 requests across the seven cases.
+
+In the final dedicated run, the renewal control lasted 14.45 s on the monotonic clock and 12.09 s on Redis. Revoking the lease during a 30 s Docker sleep took 2066 ms from revocation through cancellation and sandbox cleanup. The worker schedules a heartbeat every 2 s in this test. This measurement includes the wait until the next check. A separate real Redis 7 probe reduced `XPENDING` idle time from 268 ms to 0 ms, with the same ID, consumer and delivery count of one. A cursor test also recovered an expired eleventh entry behind ten active deliveries.
+
+### Timing failure found during validation
+
+The initial 1.8 s test lease produced intermittent losses. One full run had 183 passes and two failures. A later instrumented run reproduced the heartbeat failure after 602 ms of process time and 1,883 ms on Redis. The key had expired and the message was still pending. An independent probe saw 622.7 ms versus 1,903.2 ms and confirmed rejection of the stale ACK. Over 2,411 samples the host wall clock and Redis time jumped together in both directions. The final test uses a 6 s lease and requires both clocks to exceed 12 s in the renewal control. Production still uses a 120 s lease. No system clock or global Docker setting was changed.
+
+### Recovery boundary
+
+* A database transaction commits the trace, usage and task snapshot together. An unpaired failed self-test resumes at repair, and only previously repaired failures seed the repeated-error counter. The terminal write also checks the complete expected ID set under the run lock. Replaying the same step returns the persisted record. A conflicting payload fails. Recovery adds elapsed time to the previous checkpoint and excludes downtime.
+* The database fence rejects an earlier epoch after a new claim. Redis separately checks the pending owner and token during renewal and ACK. An interrupted ACK leaves a terminal checkpoint that the next consumer can reuse. These are separate systems with no cross-service transaction.
+* Delivery is at least once. A provider may already have served or charged a request when a worker dies before committing its response. The next worker may send that request again. Offline tests exercise this gap for a revoked lease, connection loss and heartbeat timeout. Only committed usage is known to the database.
+* API startup reconciles unfinished queued runs, including a partial publish, using the stored task IDs and a per-message dispatch key. An interruption between SQL and publication can require an API restart for reconciliation. Inline runs are excluded.
+
+## PostgreSQL composite index on 100,000 rows
+
+[The benchmark](../scripts/bench_perf.py) creates a random schema inside a transaction that always rolls back. It verifies an ordinary permanent table with zero indexes before measuring. The production trace table and its existing indexes remain untouched. A deterministic series assigns 50 runs, six error categories and unique timestamps. Exactly 333 rows match this query.
+
+```sql
+SELECT id, task_id, sandbox_ms
+FROM step_traces
+WHERE run_id = 'run-017' AND error_category = 'ASSERTION'
+ORDER BY created_at DESC
+LIMIT 20
+```
+
+Both sides run `ANALYZE`, ten warmups and 100 timed queries on one connection. Ordinary queries use bound parameters, disable automatic preparation and fetch all rows. P50 is the median. P99 is the 99th ordered observation. A separate `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` gives one server execution time per side. Only the root node contributes to reported block totals because it includes the child nodes. No planner settings force the scan choice.
+
+The only new index is `idx_bench_run_error_created (run_id, error_category, created_at DESC)`. The ordered 20 rows matched on every timed query and across the two plans.
+
+| Plan from root to scan | Client P50 ms | Client P99 ms | Execution Time ms | Shared Hit | Shared Read | Local Hit / Read | Rows Removed by Filter | Returned |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Limit → Sort (top-N heapsort) → Seq Scan | 4.239 | 5.864 | 4.496 | 950 | 0 | 0 / 0 | 99667 | 20 |
+| Limit → Index Scan | 0.280 | 0.343 | 0.022 | 24 | 0 | 0 / 0 | 0 | 20 |
+
+The median client latency ratio was 15.14×. Shared block visits fell 97.47%. Both plans reported zero shared reads on this warm workload, so the measurement cannot quantify a physical disk read improvement. The index let the scan stop after the first 20 matches. Results cover one synthetic distribution and one query, with no concurrent writes or index maintenance cost in the timed samples.
+
+An earlier development run, before a synthetic ID delimiter change and additional empty-result guards, measured P50/P99 of 4.245/4.757 ms before indexing and 0.291/0.324 ms after. Its server times were 4.052 and 0.023 ms, with 950 and 24 shared hits respectively. Both comparisons preserved the ordered top 20. The command prints all 200 samples and the two JSON plans. The final run verified schema removal, and an injected measurement failure also left no benchmark schema.
+
+## Final M3 checks
+
+The offline run passed 162 tests and skipped 19 live cases. With all services required, 191 tests passed without skips. The dedicated infrastructure and chaos targets passed 40 and 7 cases respectively. Postflight found no isolated schemas, fixture keys or managed sandbox containers. The public run, task and trace tables remained empty.

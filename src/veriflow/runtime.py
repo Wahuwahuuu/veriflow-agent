@@ -43,13 +43,21 @@ class RuntimeContainer:
 
     async def startup(self) -> None:
         await self.store.init()
-        await self.queue.init()
-        await self.sandbox.start()
+        try:
+            await self.queue.init()
+            await self.sandbox.start()
+        except BaseException:
+            await self.shutdown()
+            raise
 
     async def shutdown(self) -> None:
-        await self.sandbox.stop()
-        await self.queue.close()
-        await self.store.close()
+        try:
+            await self.sandbox.stop()
+        finally:
+            try:
+                await self.queue.close()
+            finally:
+                await self.store.close()
 
 
 def build_runtime(

@@ -8,6 +8,8 @@ Milestone M3 validates integration tests and 100k-row `EXPLAIN ANALYZE` benchmar
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -28,9 +30,10 @@ from veriflow.schemas import (
     TaskStatus,
     utc_now,
 )
+from veriflow.store.checkpoints import CheckpointTransactions, Transaction
 
 
-class PostgresStateStore:
+class PostgresStateStore(CheckpointTransactions):
     backend_name = "postgres"
 
     def __init__(self, database_url: str, *, schema_path: Path | None = None):
@@ -46,12 +49,21 @@ class PostgresStateStore:
             open=False,
             kwargs={"row_factory": dict_row},
         )
-        await self._pool.open()
-        if self._schema_path and self._schema_path.exists():
-            ddl = self._schema_path.read_text(encoding="utf-8")
-            async with self._pool.connection() as conn:
-                await conn.execute(ddl)
-                await conn.commit()
+        try:
+            await self._pool.open(wait=True)
+            if self._schema_path and self._schema_path.exists():
+                ddl = self._schema_path.read_text(encoding="utf-8")
+                async with self._require_pool().connection() as conn:
+                    await conn.execute("SELECT pg_advisory_xact_lock(hashtext('veriflow.schema'))")
+                    await conn.execute(ddl)
+        except BaseException:
+            await self.close()
+            raise
+
+    @asynccontextmanager
+    async def _transaction(self) -> AsyncIterator[Transaction]:
+        async with self._require_pool().connection() as conn, conn.transaction():
+            yield Transaction(conn, postgres=True)
 
     async def close(self) -> None:
         if self._pool is not None:
@@ -126,52 +138,6 @@ class PostgresStateStore:
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
-
-    async def upsert_task(self, task: TaskRecord) -> None:
-        async with self._require_pool().connection() as conn:
-            await conn.execute(
-                """
-                INSERT INTO tasks (
-                    task_exec_id, run_id, task_id, status, current_step, max_steps,
-                    final_passed, failure_category, final_code,
-                    total_prompt_tokens, total_completion_tokens, total_cost_usd,
-                    total_latency_ms, circuit_reason, worker_id, created_at, updated_at
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (task_exec_id) DO UPDATE SET
-                    status = EXCLUDED.status,
-                    current_step = EXCLUDED.current_step,
-                    final_passed = EXCLUDED.final_passed,
-                    failure_category = EXCLUDED.failure_category,
-                    final_code = EXCLUDED.final_code,
-                    total_prompt_tokens = EXCLUDED.total_prompt_tokens,
-                    total_completion_tokens = EXCLUDED.total_completion_tokens,
-                    total_cost_usd = EXCLUDED.total_cost_usd,
-                    total_latency_ms = EXCLUDED.total_latency_ms,
-                    circuit_reason = EXCLUDED.circuit_reason,
-                    worker_id = EXCLUDED.worker_id,
-                    updated_at = NOW()
-                """,
-                (
-                    task.task_exec_id,
-                    task.run_id,
-                    task.task_id,
-                    task.status.value,
-                    task.current_step,
-                    task.max_steps,
-                    task.final_passed,
-                    task.failure_category.value,
-                    task.final_code,
-                    task.total_prompt_tokens,
-                    task.total_completion_tokens,
-                    task.total_cost_usd,
-                    task.total_latency_ms,
-                    task.circuit_reason,
-                    task.worker_id,
-                    task.created_at,
-                    utc_now(),
-                ),
-            )
-            await conn.commit()
 
     def _row_to_task(self, row: dict[str, Any]) -> TaskRecord:
         return TaskRecord(
@@ -253,49 +219,6 @@ class PostgresStateStore:
                 (run_id, task_id, step_idx, phase.value),
             )
             return (await cur.fetchone()) is not None
-
-    async def record_step(self, trace: StepTrace) -> None:
-        async with self._require_pool().connection() as conn:
-            await conn.execute(
-                """
-                INSERT INTO step_traces (
-                    run_id, task_id, step_idx, phase, idempotency_key,
-                    code_snapshot, code_diff, exit_code, passed,
-                    error_category, error_signature, stderr_raw, stderr_compact,
-                    raw_stderr_chars, compact_stderr_chars,
-                    prompt_tokens, completion_tokens, llm_ms, sandbox_ms, ttft_ms,
-                    model_used, created_at
-                ) VALUES (
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
-                ) ON CONFLICT (idempotency_key) DO NOTHING
-                """,
-                (
-                    trace.run_id,
-                    trace.task_id,
-                    trace.step_idx,
-                    trace.phase.value,
-                    trace.idempotency_key,
-                    trace.code_snapshot,
-                    trace.code_diff,
-                    trace.exit_code,
-                    trace.passed,
-                    trace.error_category.value,
-                    trace.error_signature,
-                    trace.stderr_raw,
-                    trace.stderr_compact,
-                    trace.raw_stderr_chars,
-                    trace.compact_stderr_chars,
-                    trace.prompt_tokens,
-                    trace.completion_tokens,
-                    trace.llm_ms,
-                    trace.sandbox_ms,
-                    trace.ttft_ms,
-                    trace.model_used,
-                    trace.created_at,
-                ),
-            )
-            await conn.commit()
 
     async def list_steps(self, run_id: str, task_id: str | None = None) -> list[StepTrace]:
         async with self._require_pool().connection() as conn:
