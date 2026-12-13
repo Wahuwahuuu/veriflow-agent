@@ -1,0 +1,31 @@
+# Environment & secrets (NEVER commit real keys)
+.env
+.env.*
+!.env.example
+
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+dist/
+build/
+*.egg-info/
+
+# Local runtime state & eval artifacts
+data/
+outputs/
+*.db
+*.db-shm
+*.db-wal
+*.log
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/

@@ -1,0 +1,36 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: veriflow-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-veriflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-veriflow}
+      POSTGRES_DB: ${POSTGRES_DB:-veriflow}
+    ports:
+      - "5432:5432"
+    volumes:
+      - veriflow_pgdata:/var/lib/postgresql/data
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-veriflow} -d ${POSTGRES_DB:-veriflow}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: veriflow-redis
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - veriflow_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  veriflow_pgdata:
+  veriflow_redisdata:
