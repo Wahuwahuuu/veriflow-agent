@@ -51,7 +51,23 @@ CIRCUIT_BREAKER_TRIPS_TOTAL = Counter(
 CONTEXT_COMPRESSION_RATIO = Histogram(
     "veriflow_context_compression_ratio",
     "Compressed stderr length divided by raw stderr length (lower = better savings)",
-    buckets=(0.05, 0.1, 0.2, 0.35, 0.5, 0.75, 1.0),
+    buckets=(0.05, 0.1, 0.2, 0.35, 0.5, 0.75, 1.0, 1.5, 2.0),
+)
+
+
+DIAGNOSTIC_CHARS_TOTAL = Counter(
+    "veriflow_diagnostic_chars_total",
+    "Captured, compact and wrapped diagnostic character counts on failed self-tests",
+    ["stage"],
+)
+INJECTION_DETECTIONS_TOTAL = Counter(
+    "veriflow_injection_detections_total",
+    "Self-test outputs flagged as suspected prompt injection before truncation",
+)
+REPAIR_REQUESTS_TOTAL = Counter(
+    "veriflow_repair_requests_total",
+    "Completed repair requests by policy",
+    ["strategy"],
 )
 
 

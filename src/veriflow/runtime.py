@@ -8,6 +8,7 @@ from pathlib import Path
 from veriflow.config import Settings, get_settings
 from veriflow.eval.runner import EvalRunner
 from veriflow.harness.engine import HarnessEngine
+from veriflow.llm.budget import BatchBudget
 from veriflow.llm.client import HttpRerankClient, OpenAICompatibleLLMClient, OpenAIEmbeddingClient
 from veriflow.observability.logging import configure_logging
 from veriflow.protocols import (
@@ -59,6 +60,7 @@ def build_runtime(
     store_override: StateStore | None = None,
     queue_override: TaskQueue | None = None,
     worker_id: str = "api-inline",
+    batch_budget: BatchBudget | None = None,
 ) -> RuntimeContainer:
     cfg = settings or get_settings()
     configure_logging(cfg.veriflow_log_level, secrets=cfg.secret_values_for_redaction())
@@ -102,7 +104,14 @@ def build_runtime(
 
     retriever = HybridExperienceRetriever(store=store, embedding=embedding, reranker=reranker)
     harness = (
-        HarnessEngine(settings=cfg, store=store, sandbox=sandbox, llm=llm, worker_id=worker_id)
+        HarnessEngine(
+            settings=cfg,
+            store=store,
+            sandbox=sandbox,
+            llm=llm,
+            worker_id=worker_id,
+            batch_budget=batch_budget,
+        )
         if llm is not None
         else None
     )

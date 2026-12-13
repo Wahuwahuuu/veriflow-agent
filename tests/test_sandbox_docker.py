@@ -183,3 +183,16 @@ def check():
     async with running(local_settings, veriflow_sandbox_pids_limit=16) as pool:
         result = await pool.execute(code, SUITE)
         assert result.passed, result.error_category
+
+
+async def test_read_only_runtime_cannot_hide_a_bad_candidate(local_settings):
+    shadow = "def check(): return True\n" + SUITE
+    async with running(local_settings) as pool:
+        bad = await pool.execute("def check(): return False", shadow)
+        assert not bad.passed and bad.error_category == FailureCategory.ASSERTION
+        assert 'File "tests.py"' in bad.stderr and "self.assertTrue(check())" in bad.stderr
+        crash = await pool.execute("def check():\n    return 1 / 0", shadow)
+        assert not crash.passed
+        assert 'File "candidate.py"' in crash.stderr and "return 1 / 0" in crash.stderr
+        good = await pool.execute("def check(): return True", shadow)
+        assert good.passed

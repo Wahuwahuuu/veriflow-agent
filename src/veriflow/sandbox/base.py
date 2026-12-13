@@ -8,15 +8,23 @@ import uuid
 def build_combined_script(code: str, test_code: str, *, marker: str = "") -> str:
     """Load only tests declared by the supplied suite, never candidate test classes."""
     return f"""\
-import sys, types, unittest
+import linecache, sys, types, unittest
 from unittest import TestCase
+
+def load(source, filename, module):
+    linecache.cache[filename] = (len(source), None, source.splitlines(True), filename)
+    exec(compile(source, filename, 'exec'), vars(module))
 
 candidate = sys.modules['candidate'] = types.ModuleType('candidate')
 tests = sys.modules['verification'] = types.ModuleType('verification')
 try:
-    exec(compile({code!r}, 'candidate.py', 'exec'), vars(candidate))
+    load({code!r}, 'candidate.py', candidate)
     vars(tests).update((k, v) for k, v in vars(candidate).items() if not k.startswith('__'))
-    exec(compile({test_code!r}, 'tests.py', 'exec'), vars(tests))
+    # Snapshot before loading the suite. Its own imports and fixtures must survive.
+    owned = {{k: v for k, v in vars(candidate).items()
+             if not k.startswith('__') and getattr(v, '__module__', None) == candidate.__name__}}
+    load({test_code!r}, 'tests.py', tests)
+    vars(tests).update(owned)
 except SystemExit:
     sys.exit('AssertionError: execution ended before test discovery')
 loader = unittest.TestLoader()

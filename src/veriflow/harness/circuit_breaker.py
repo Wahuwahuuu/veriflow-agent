@@ -1,4 +1,4 @@
-"""Multi-layer circuit breakers preventing token burn and identical-error infinite loops."""
+"""Per-task request and progress guards. The blind result is independent of stops."""
 
 from __future__ import annotations
 
@@ -6,70 +6,67 @@ from dataclasses import dataclass
 
 from veriflow.observability.metrics import CIRCUIT_BREAKER_TRIPS_TOTAL
 
+_REPEAT_HINT = (
+    "The previous repair left the same failure. Re-check the public contract and the "
+    "first incorrect intermediate value. Change the approach instead of repeating the edit."
+)
 
-@dataclass
+
+@dataclass(frozen=True)
 class BreakerDecision:
-    tripped: bool
+    tripped: bool = False
     reason: str = ""
     diagnostic_hint: str = ""
 
 
+def trip(reason: str) -> BreakerDecision:
+    CIRCUIT_BREAKER_TRIPS_TOTAL.labels(reason=reason.partition(":")[0]).inc()
+    return BreakerDecision(tripped=True, reason=reason)
+
+
 class HarnessCircuitBreaker:
-    """Tracks per-task token/cost budgets, repeated error signatures, and no-op diffs."""
+    """Count consecutive failures only. A missing signature breaks the streak."""
 
     def __init__(
-        self,
-        *,
-        max_tokens: int = 16000,
-        max_cost_usd: float = 0.10,
-        repeat_error_limit: int = 2,
+        self, *, max_tokens: int = 16000, max_cost_usd: float = 0.10, repeat_error_limit: int = 3
     ):
         self._max_tokens = max_tokens
         self._max_cost_usd = max_cost_usd
         self._repeat_error_limit = repeat_error_limit
-        self._error_history: list[str] = []
-        self._last_code_normalized: str = ""
+        self._signature = ""
+        self._streak = 0
+        self._last_code_normalized = ""
+
+    def _observe(self, signature: str) -> None:
+        if not signature or signature != self._signature:
+            self._streak = 0
+        self._signature = signature
+        if signature:
+            self._streak += 1
 
     def seed_from_history(self, error_signatures: list[str], last_code: str = "") -> None:
-        """Restore breaker state when resuming from PostgreSQL/SQLite step checkpoints."""
-        self._error_history = [sig for sig in error_signatures if sig]
+        self._observe("")
+        for signature in error_signatures:
+            self._observe(signature)
         self._last_code_normalized = last_code.strip()
 
     def check_budget(self, total_tokens: int, total_cost_usd: float) -> BreakerDecision:
-        if total_tokens > self._max_tokens:
-            reason = f"token_budget_exceeded:{total_tokens}>{self._max_tokens}"
-            CIRCUIT_BREAKER_TRIPS_TOTAL.labels(reason="token_budget").inc()
-            return BreakerDecision(tripped=True, reason=reason)
-        if total_cost_usd > self._max_cost_usd:
-            reason = f"cost_budget_exceeded:${total_cost_usd:.4f}>${self._max_cost_usd:.4f}"
-            CIRCUIT_BREAKER_TRIPS_TOTAL.labels(reason="cost_budget").inc()
-            return BreakerDecision(tripped=True, reason=reason)
-        return BreakerDecision(tripped=False)
+        if total_tokens >= self._max_tokens:
+            return trip(f"token_budget:{total_tokens}>={self._max_tokens}")
+        if total_cost_usd >= self._max_cost_usd:
+            return trip(f"cost_budget:{total_cost_usd:.6f}>={self._max_cost_usd:.6f}")
+        return BreakerDecision()
 
     def check_step_progress(self, error_signature: str, current_code: str) -> BreakerDecision:
         normalized = current_code.strip()
-        if self._last_code_normalized and normalized == self._last_code_normalized:
-            reason = "noop_code_diff_detected"
-            CIRCUIT_BREAKER_TRIPS_TOTAL.labels(reason="noop_diff").inc()
-            return BreakerDecision(
-                tripped=True,
-                reason=reason,
-                diagnostic_hint="Previous edit produced an identical file. Stop retrying.",
-            )
+        noop = bool(self._last_code_normalized) and normalized == self._last_code_normalized
         self._last_code_normalized = normalized
-
-        if error_signature:
-            self._error_history.append(error_signature)
-            recent = self._error_history[-self._repeat_error_limit :]
-            if len(recent) >= self._repeat_error_limit and len(set(recent)) == 1:
-                reason = f"repeated_error_signature:{error_signature}"
-                CIRCUIT_BREAKER_TRIPS_TOTAL.labels(reason="repeated_error").inc()
-                return BreakerDecision(
-                    tripped=True,
-                    reason=reason,
-                    diagnostic_hint=(
-                        f"Identical failure signature ({error_signature}) repeated "
-                        f"{self._repeat_error_limit} times consecutively."
-                    ),
-                )
-        return BreakerDecision(tripped=False)
+        self._observe(error_signature)
+        if self._streak >= self._repeat_error_limit:
+            return trip(f"repeated_error_signature:{error_signature}")
+        # Give the second identical failure one diagnostic repair even after a no-op.
+        if self._streak == 2:
+            return BreakerDecision(diagnostic_hint=_REPEAT_HINT)
+        if noop:
+            return trip("noop_code_diff_detected")
+        return BreakerDecision()

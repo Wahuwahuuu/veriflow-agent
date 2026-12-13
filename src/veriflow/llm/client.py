@@ -19,30 +19,32 @@ import httpx
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI, RateLimitError
 
 from veriflow.config import Settings
+from veriflow.llm.budget import estimate_cost_usd
 from veriflow.observability.metrics import LLM_REQUESTS_TOTAL, LLM_TOKENS_TOTAL, LLM_TTFT_SECONDS
 from veriflow.schemas import LLMResponse, LLMUsage
 
 logger = logging.getLogger("veriflow.llm")
 
-# Approximate per-1K token USD pricing for budget guards (override via calibration in prod)
-_MODEL_PRICE_PER_1K: dict[str, tuple[float, float]] = {
-    "qwen-plus": (0.0004, 0.0012),
-    "qwen-flash": (0.0001, 0.0003),
-    "qwen-max": (0.0020, 0.0060),
-}
 
-
-def estimate_cost_usd(model: str, prompt_tokens: int, completion_tokens: int) -> float:
-    in_price, out_price = _MODEL_PRICE_PER_1K.get(model, (0.0005, 0.0015))
-    return round((prompt_tokens / 1000.0) * in_price + (completion_tokens / 1000.0) * out_price, 6)
+class UsageUnavailable(RuntimeError):
+    """A stream ended without billable usage. Never substitute guessed token counts."""
 
 
 class OpenAICompatibleLLMClient:
     """Primary async LLM client supporting DashScope/OpenAI-compatible endpoints."""
 
-    def __init__(self, settings: Settings, *, max_retries: int = 3, timeout_sec: float = 60.0):
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        max_retries: int = 3,
+        timeout_sec: float = 60.0,
+        allow_fallback: bool = True,
+    ):
         self._settings = settings
-        self._max_retries = max_retries
+        # Preserve the existing option's meaning as a total application attempt limit.
+        self._max_attempts = max(1, max_retries)
+        self._allow_fallback = allow_fallback
         api_key = settings.resolve_openai_api_key()
         if api_key is None:
             raise RuntimeError(
@@ -53,6 +55,7 @@ class OpenAICompatibleLLMClient:
             api_key=api_key.get_secret_value(),
             base_url=settings.openai_base_url,
             timeout=timeout_sec,
+            max_retries=0,
         )
 
     async def complete(
@@ -66,50 +69,53 @@ class OpenAICompatibleLLMClient:
     ) -> LLMResponse:
         primary_model = model or self._settings.openai_model
         fallback_model = self._settings.fast_model
-        models_to_try = [primary_model]
-        if fallback_model and fallback_model != primary_model:
-            models_to_try.append(fallback_model)
+        for attempt in range(self._max_attempts):
+            final = attempt + 1 == self._max_attempts
+            fallback = bool(
+                attempt
+                and final
+                and self._allow_fallback
+                and fallback_model
+                and fallback_model != primary_model
+            )
+            candidate = fallback_model if fallback else primary_model
+            try:
+                return await self._stream_once(
+                    messages=messages,
+                    model=candidate,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    enable_thinking=enable_thinking and not fallback,
+                    used_fallback=fallback,
+                )
+            except (APIConnectionError, APIStatusError) as exc:
+                LLM_REQUESTS_TOTAL.labels(
+                    model=candidate, status="error", fallback=str(fallback)
+                ).inc()
+                retryable = (
+                    isinstance(exc, (RateLimitError, APITimeoutError, APIConnectionError))
+                    or getattr(exc, "status_code", 0) in (408, 429)
+                    or getattr(exc, "status_code", 0) >= 500
+                )
+                if final or not retryable:
+                    raise
+                backoff = min(8.0, 0.5 * (2**attempt) + random.uniform(0.05, 0.25))
+                logger.warning(
+                    "Retrying transient LLM error",
+                    extra={
+                        "extra_fields": {
+                            "model": candidate,
+                            "attempt": attempt + 1,
+                            "backoff_sec": round(backoff, 2),
+                            "error_type": type(exc).__name__,
+                        }
+                    },
+                )
+                await asyncio.sleep(backoff)
+        raise AssertionError("Invalid attempt count")
 
-        last_err: Exception | None = None
-        for idx, candidate_model in enumerate(models_to_try):
-            used_fallback = idx > 0
-            for attempt in range(self._max_retries):
-                try:
-                    return await self._stream_once(
-                        messages=messages,
-                        model=candidate_model,
-                        temperature=temperature,
-                        max_tokens=max_tokens,
-                        enable_thinking=enable_thinking and not used_fallback,
-                        used_fallback=used_fallback,
-                    )
-                except (RateLimitError, APITimeoutError, APIConnectionError, APIStatusError) as exc:
-                    status_code = getattr(exc, "status_code", None)
-                    retryable = isinstance(
-                        exc, (RateLimitError, APITimeoutError, APIConnectionError)
-                    ) or (status_code is not None and status_code >= 500)
-                    last_err = exc
-                    LLM_REQUESTS_TOTAL.labels(
-                        model=candidate_model, status="error", fallback=str(used_fallback)
-                    ).inc()
-                    if not retryable:
-                        break
-                    backoff = min(8.0, (0.5 * (2**attempt)) + random.uniform(0.05, 0.25))
-                    logger.warning(
-                        "LLM call transient error; retrying",
-                        extra={
-                            "extra_fields": {
-                                "model": candidate_model,
-                                "attempt": attempt + 1,
-                                "backoff_sec": round(backoff, 2),
-                                "error_type": type(exc).__name__,
-                            }
-                        },
-                    )
-                    await asyncio.sleep(backoff)
-
-        assert last_err is not None
-        raise last_err
+    async def aclose(self) -> None:
+        await self._client.close()
 
     async def _stream_once(
         self,
@@ -125,7 +131,7 @@ class OpenAICompatibleLLMClient:
         ttft_ms = 0.0
         chunks: list[str] = []
         prompt_tokens = 0
-        completion_tokens = 0
+        completion_tokens: int | None = None
 
         extra_body: dict[str, Any] = {"enable_thinking": enable_thinking}
         stream = await self._client.chat.completions.create(
@@ -138,27 +144,35 @@ class OpenAICompatibleLLMClient:
             extra_body=extra_body,
         )
 
-        async for chunk in stream:
-            if chunk.choices:
-                delta = chunk.choices[0].delta
-                if delta and delta.content:
-                    if ttft_ms == 0.0:
-                        ttft_ms = (time.perf_counter() - t0) * 1000.0
-                    chunks.append(delta.content)
-            usage = getattr(chunk, "usage", None)
-            if usage is not None:
-                prompt_tokens = int(usage.prompt_tokens or 0)
-                completion_tokens = int(usage.completion_tokens or 0)
+        async with stream:
+            async for chunk in stream:
+                if chunk.choices:
+                    delta = chunk.choices[0].delta
+                    if delta and delta.content:
+                        if ttft_ms == 0.0:
+                            ttft_ms = (time.perf_counter() - t0) * 1000.0
+                        chunks.append(delta.content)
+                usage = getattr(chunk, "usage", None)
+                if usage is not None:
+                    prompt_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
+                    reported = getattr(usage, "completion_tokens", None)
+                    completion_tokens = int(reported) if reported is not None else None
 
         latency_ms = (time.perf_counter() - t0) * 1000.0
         if ttft_ms == 0.0:
             ttft_ms = latency_ms
 
         content = "".join(chunks)
-        if prompt_tokens == 0 and completion_tokens == 0:
-            # Conservative char-based fallback if upstream omits stream usage
-            prompt_tokens = max(1, sum(len(m.get("content", "")) for m in messages) // 4)
-            completion_tokens = max(1, len(content) // 4)
+        if (
+            completion_tokens is None
+            or prompt_tokens <= 0
+            or completion_tokens < 0
+            or (content and completion_tokens == 0)
+        ):
+            LLM_REQUESTS_TOTAL.labels(
+                model=model, status="missing_usage", fallback=str(used_fallback)
+            ).inc()
+            raise UsageUnavailable("Completion did not include valid API usage")
 
         total_tokens = prompt_tokens + completion_tokens
         cost = estimate_cost_usd(model, prompt_tokens, completion_tokens)
@@ -196,6 +210,7 @@ class OpenAIEmbeddingClient:
             api_key=api_key.get_secret_value(),
             base_url=settings.openai_base_url,
             timeout=timeout_sec,
+            max_retries=0,
         )
 
     async def embed(self, texts: list[str]) -> list[list[float]]:

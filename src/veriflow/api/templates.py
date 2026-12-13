@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import html
 
-from veriflow.schemas import RunRecord, StepTrace, TaskRecord
+from veriflow.context.sanitizer import wrap_untrusted_output
+from veriflow.schemas import RunRecord, StepPhase, StepTrace, TaskRecord
 
 _BASE_CSS = """
 body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -79,7 +80,7 @@ def render_runs_index_html(runs: list[RunRecord], health: dict[str, object]) -> 
   <div class="card">
     <h2>Recent Runs</h2>
     <table>
-      <thead><tr><th>Run ID</th><th>Mode</th><th>Split</th><th>Model</th><th>RSI</th><th>Status</th><th>Pass@1</th><th>Tokens</th><th>Cost</th></tr></thead>
+      <thead><tr><th>Run ID</th><th>Mode</th><th>Split</th><th>Model</th><th>RSI</th><th>Status</th><th>Pass@1</th><th>Tokens</th><th>Estimated cost</th></tr></thead>
       <tbody>{table_body}</tbody>
     </table>
   </div>
@@ -101,11 +102,26 @@ def render_run_detail_html(run: RunRecord, tasks: list[TaskRecord], traces: list
                 if s.raw_stderr_chars > 0
                 else 0.0
             )
+            wrapped_meta = ""
+            if s.phase == StepPhase.SELF_TEST and s.step_idx > 0 and not s.passed:
+                wrapped, flagged = wrap_untrusted_output(s.stderr_compact, raw_text=s.stderr_raw)
+                savings = (
+                    f"{1 - len(wrapped) / s.raw_stderr_chars:.1%}" if s.raw_stderr_chars else "n/a"
+                )
+                wrapped_meta = (
+                    f"wrapped={len(wrapped)} chars ({savings} saved) | "
+                    f"suspected injection={flagged} | "
+                )
+            badge = "PASS" if s.passed else s.error_category.value
+            if s.phase in (StepPhase.REPAIR, StepPhase.GENERATE) or (
+                s.phase == StepPhase.SELF_TEST and s.step_idx == 0
+            ):
+                badge = "Generated"
             diff_html = f"<pre>{html.escape(s.code_diff)}</pre>" if s.code_diff else ""
             err_html = (
                 f'<div class="meta">Traceback compressed: {s.raw_stderr_chars} -> '
                 f"{s.compact_stderr_chars} chars ({saved_pct}% saved) | "
-                f"sig={html.escape(s.error_signature)}</div>"
+                f"{wrapped_meta}sig={html.escape(s.error_signature)}</div>"
                 f"<pre>{html.escape(s.stderr_compact or s.stderr_raw)}</pre>"
                 if (s.stderr_compact or s.stderr_raw)
                 else ""
@@ -113,7 +129,7 @@ def render_run_detail_html(run: RunRecord, tasks: list[TaskRecord], traces: list
             step_blocks.append(
                 f'<div style="border-top:1px solid #334155; padding-top:10px; margin-top:10px;">'
                 f"<strong>Step {s.step_idx} — {html.escape(s.phase.value)}</strong> "
-                f"{_status_badge('PASS' if s.passed else s.error_category.value)} "
+                f"{_status_badge(badge)} {html.escape(s.model_used)} "
                 f'<span class="meta">llm={s.llm_ms}ms ttft={s.ttft_ms}ms '
                 f"sandbox={s.sandbox_ms}ms tokens={s.prompt_tokens}+{s.completion_tokens} "
                 f"idem={html.escape(s.idempotency_key[:12])}</span>"
@@ -124,7 +140,7 @@ def render_run_detail_html(run: RunRecord, tasks: list[TaskRecord], traces: list
             f"<h3>{html.escape(t.task_id)} {_status_badge(t.status.value)}</h3>"
             f'<div class="meta">Passed: {t.final_passed} | Failure: {html.escape(t.failure_category.value)} | '
             f"Tokens: {t.total_prompt_tokens + t.total_completion_tokens} | "
-            f"Cost: ${t.total_cost_usd:.5f} | Latency: {t.total_latency_ms}ms"
+            f"Estimated cost ${t.total_cost_usd:.6f} | Latency: {t.total_latency_ms}ms"
             f"{(' | Breaker: ' + html.escape(t.circuit_reason)) if t.circuit_reason else ''}</div>"
             f"{''.join(step_blocks)}"
             f"</div>"

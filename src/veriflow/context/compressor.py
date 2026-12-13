@@ -79,64 +79,119 @@ def classify_failure(
     return FailureCategory.RUNTIME
 
 
-def compress_traceback(stderr: str, max_chars: int = 1200) -> tuple[str, str]:
-    """Compress raw sandbox stderr while preserving exception type, key frames, and assertion msg.
+_FAILURE_HEADER = re.compile(r"^(?:FAIL|ERROR):\s+.+$", re.MULTILINE)
+_TEMP_PATH = re.compile(r"(/(?:private/)?(?:var/)?tmp/)(?:job[_-]|tmp|veriflow_local_)[^/\s\"']+")
+_ADDRESS = re.compile(r"\b0x[0-9a-f]{4,}\b", re.I)
+_DETAILS = re.compile(
+    r"\b(?:shapes?|dtypes?|dimensions?|mismatched elements|indices|index|columns|"
+    r"length mismatch|actual|desired|left|right|values are different)\b|^[-+?] ",
+    re.I,
+)
 
-    Returns:
-        (compact_stderr, error_signature)
-    """
-    raw = stderr.strip()
-    if not raw:
-        return "", ""
 
-    lines = raw.splitlines()
-    exception_line = ""
-    frames: list[tuple[str, str]] = []
-    fail_headers: list[str] = []
+def _stable(text: str) -> str:
+    return _ADDRESS.sub("<addr>", _TEMP_PATH.sub("/tmp/<job>", text))
 
+
+def _clip(text: str, limit: int) -> str:
+    if limit <= 0:
+        return ""
+    if len(text) <= limit:
+        return text
+    head = (limit - 1) * 2 // 3
+    return text[:head] + "…" + (text[-(limit - head - 1) :] if limit > 1 else "")
+
+
+def _failure_block(block: str, limit: int) -> tuple[str, str, str]:
+    """Summarize one failure. Keep identity independent of the display budget."""
+    raw = block.splitlines()
+    lines = [line.strip() for line in raw]
+    header = lines[0] if lines and _FAILURE_HEADER.match(lines[0]) else ""
+    frames, details = [], []
+    root, kind = "", "Diagnostic"
+    source_idx = -1
     for idx, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped.startswith(("FAIL:", "ERROR:")):
-            fail_headers.append(stripped)
-        if _FRAME_RE.match(line):
-            code_line = lines[idx + 1].strip() if idx + 1 < len(lines) else ""
-            frames.append((line.strip(), code_line))
-        if _EXC_LINE_RE.match(stripped):
-            exception_line = stripped
+        if not line or idx == source_idx:
+            continue
+        if match := _EXC_LINE_RE.match(line):
+            root, kind = line, match[1]
+        elif _FRAME_RE.match(line):
+            source = ""
+            if idx + 1 < len(raw) and raw[idx + 1].startswith(("    ", "\t")):
+                source_idx = idx + 1
+                source = lines[source_idx]
+            frames.append((line, source))
+        elif line != header and _DETAILS.search(line):
+            details.append(line)
+    if not root:
+        root = next(
+            (
+                line
+                for line in reversed(lines)
+                if line and not line.startswith(("Ran ", "FAILED (", "------", "======"))
+            ),
+            "",
+        )
 
-    if not exception_line:
-        # Fallback to last non-empty diagnostic line (skip generic unittest RAN summary)
-        for line in reversed(lines):
-            s = line.strip()
-            if s and not s.startswith(("Ran ", "FAILED (", "------", "======")):
-                exception_line = s
-                break
+    # Prefer the failing candidate expression, then the public assertion that called it.
+    def priority(pair: tuple[str, str]) -> int:
+        frame, _ = pair
+        if '"candidate.py"' in frame:
+            return 3
+        if '"tests.py"' in frame:
+            return 2
+        return int("site-packages" not in frame and "/usr/lib/" not in frame)
 
-    # Prioritize user workspace frames over site-packages noise
-    user_frames = [f for f in frames if "site-packages" not in f[0] and "/usr/lib" not in f[0]]
-    selected_frames = user_frames[-3:] if user_frames else frames[-2:]
+    frame, source = max(reversed(frames), key=priority, default=("", ""))
+    # Keep the actual error, structural array/table differences and a representative frame.
+    unique = list(dict.fromkeys(line for line in details if line != root))
+    identity = _stable("\n".join([header, root, frame, *unique]))
+    body = [_clip(root, max(1, limit // 3))]
+    if header:
+        body.insert(0, _clip(header, min(120, limit // 6)))
+    if frame:
+        body.append(_clip(frame, min(180, limit // 5)))
+        if source:
+            body.append(_clip("    " + source, min(240, limit // 4)))
+    if unique:
+        space = limit - sum(len(s) + 1 for s in body)
+        body.append(_clip("\n".join(unique), space))
+    return "\n".join(s for s in body if s)[:limit], kind, identity
 
-    compact_parts: list[str] = []
-    if fail_headers:
-        compact_parts.append("Failed Tests: " + "; ".join(fail_headers[:3]))
-    if selected_frames:
-        compact_parts.append("Key Frames:")
-        for header, code_line in selected_frames:
-            compact_parts.append(f"  {header}")
-            if code_line:
-                compact_parts.append(f"    {code_line}")
-    if exception_line:
-        compact_parts.append(f"Root Error: {exception_line}")
 
-    compact = "\n".join(compact_parts).strip() or raw[-max_chars:]
-    if len(compact) > max_chars:
-        compact = compact[: max_chars - 24] + "\n...[truncated]"
+def compress_traceback(stderr: str, max_chars: int = 1200) -> tuple[str, str]:
+    """Preserve short diagnostics and give separate unittest failures a fair share."""
+    if max_chars < 1:
+        raise ValueError("max_chars must be positive")
+    if not stderr.strip():
+        return "", ""
+    starts = [m.start() for m in _FAILURE_HEADER.finditer(stderr)] or [0]
+    blocks = [
+        stderr[start:end] for start, end in zip(starts, starts[1:] + [len(stderr)], strict=True)
+    ]
+    count = min(len(blocks), 5)
+    tail = f"\n… {len(blocks) - count} more failures" if count < len(blocks) else ""
+    limit = max(1, (max_chars - len(tail) - 2 * (count - 1)) // count)
+    parsed = [_failure_block(block, limit) for block in blocks]
+    identities = sorted(identity for _, _, identity in parsed)
+    digest = hashlib.sha256("\n\0".join(identities).encode()).hexdigest()[:12]
+    kind = parsed[0][1] if len(parsed) == 1 else "MultipleFailures"
+    if len(stderr) <= min(200, max_chars) and len(stderr.splitlines()) <= 4:
+        compact = stderr
+    else:
+        compact = _clip("\n\n".join(part for part, _, _ in parsed[:count]) + tail, max_chars)
+        if len(compact) >= len(stderr) and len(stderr) <= max_chars:
+            compact = stderr
+    CONTEXT_COMPRESSION_RATIO.observe(len(compact) / len(stderr))
+    return compact, f"{kind}:{digest}"
 
-    ratio = min(1.0, len(compact) / max(1, len(raw)))
-    CONTEXT_COMPRESSION_RATIO.observe(ratio)
 
-    sig_basis = f"{exception_line}|{selected_frames[-1][0] if selected_frames else ''}"
-    sig_hash = hashlib.sha256(sig_basis.encode("utf-8")).hexdigest()[:12]
-    exc_name = exception_line.split(":", 1)[0] if exception_line else "UnknownError"
-    error_signature = f"{exc_name}:{sig_hash}"
-    return compact, error_signature
+def diagnostic_stats(raw: str, compact: str, wrapped: str) -> dict[str, int | float | None]:
+    """Character counts measure the captured text. Wrapping can increase its size."""
+    counts = {"raw": len(raw), "compact": len(compact), "wrapped": len(wrapped)}
+    stats: dict[str, int | float | None] = {f"{k}_chars": n for k, n in counts.items()}
+    for name in ("compact", "wrapped"):
+        saved = len(raw) - counts[name]
+        stats[f"{name}_saved_chars"] = saved
+        stats[f"{name}_saved_ratio"] = saved / len(raw) if raw else None
+    return stats
