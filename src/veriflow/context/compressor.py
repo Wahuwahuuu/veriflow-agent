@@ -40,23 +40,39 @@ def compute_unified_diff(prev_code: str, new_code: str, max_lines: int = 40) -> 
         )
     )
     if len(diff_lines) > max_lines:
-        diff_lines = diff_lines[:max_lines] + [f"... ({len(diff_lines) - max_lines} diff lines omitted)"]
+        diff_lines = diff_lines[:max_lines] + [
+            f"... ({len(diff_lines) - max_lines} diff lines omitted)"
+        ]
     return "\n".join(diff_lines)
 
 
-def classify_failure(stderr: str, exit_code: int, timed_out: bool) -> FailureCategory:
+def classify_failure(
+    stderr: str,
+    exit_code: int,
+    timed_out: bool,
+    *,
+    oom_killed: bool = False,
+    docker_error: bool = False,
+) -> FailureCategory:
     if timed_out:
         return FailureCategory.TIMEOUT
+    if oom_killed:
+        return FailureCategory.MEMORY_LIMIT
+    if docker_error:
+        return FailureCategory.SANDBOX_ERROR
     if exit_code == 0:
         return FailureCategory.NONE
     lower = stderr.lower()
-    if "memoryerror" in lower or exit_code == 137:
+    if "memoryerror" in lower:
         return FailureCategory.MEMORY_LIMIT
     if "syntaxerror" in lower or "indentationerror" in lower or "taberror" in lower:
         return FailureCategory.SYNTAX
     if "modulenotfounderror" in lower or "importerror" in lower:
         return FailureCategory.IMPORT
-    if any(tok in lower for tok in ("typeerror", "valueerror", "keyerror", "indexerror", "attributeerror")):
+    if any(
+        tok in lower
+        for tok in ("typeerror", "valueerror", "keyerror", "indexerror", "attributeerror")
+    ):
         return FailureCategory.TYPE_OR_VALUE
     if "assertionerror" in lower or "\nfail:" in lower:
         return FailureCategory.ASSERTION
@@ -97,9 +113,7 @@ def compress_traceback(stderr: str, max_chars: int = 1200) -> tuple[str, str]:
                 break
 
     # Prioritize user workspace frames over site-packages noise
-    user_frames = [
-        f for f in frames if "site-packages" not in f[0] and "/usr/lib" not in f[0]
-    ]
+    user_frames = [f for f in frames if "site-packages" not in f[0] and "/usr/lib" not in f[0]]
     selected_frames = user_frames[-3:] if user_frames else frames[-2:]
 
     compact_parts: list[str] = []

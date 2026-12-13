@@ -1,8 +1,14 @@
+.PHONY: sync-eval build-manifest bench-docker test-docker
 .PHONY: help sync lint typecheck test check check-api serve worker smoke infra-up infra-down sandbox-build bench
 
 UV ?= uv
+TRIALS ?= 20
 
 help:
+	@echo '  make sync-eval      Install locked development and evaluation dependencies'
+	@echo '  make test-docker    Require the live Docker integration suite'
+	@echo '  make build-manifest Verify reference solutions and build the public manifest'
+	@echo '  make bench-docker   Measure cold, burst and ready latency (TRIALS=20)'
 	@echo "VeriFlow Agent — Standard Engineering Commands"
 	@echo "  make sync           Install/sync dependencies with uv (Python 3.12)"
 	@echo "  make lint           Run ruff linter and format check"
@@ -21,8 +27,12 @@ help:
 sync:
 	$(UV) sync --python 3.12 --extra dev
 
+sync-eval:
+	$(UV) sync --locked --python 3.12 --extra dev --extra eval
+
 lint:
 	$(UV) run ruff check src tests scripts
+	$(UV) run ruff format --check src tests scripts
 
 typecheck:
 	$(UV) run mypy src
@@ -51,7 +61,16 @@ infra-down:
 	docker compose down
 
 sandbox-build:
-	docker build -f Dockerfile.sandbox -t veriflow-sandbox:py311 .
+	docker build --build-arg PIP_INDEX_URL --build-arg SANDBOX_BASE -t veriflow-sandbox:py311 - < Dockerfile.sandbox
+
+test-docker:
+	VERIFLOW_REQUIRE_DOCKER=1 $(UV) run --no-sync pytest tests/test_sandbox_docker.py
+
+build-manifest:
+	HF_HUB_DISABLE_IMPLICIT_TOKEN=1 $(UV) run --no-sync python scripts/build_dataset_manifest.py
+
+bench-docker:
+	$(UV) run --no-sync python scripts/bench_perf.py --mode docker-pool --trials $(TRIALS)
 
 bench:
-	bash scripts/with_env.sh $(UV) run python scripts/bench_perf.py --mode sqlite-sql
+	$(UV) run --no-sync python scripts/bench_perf.py --mode sqlite-sql

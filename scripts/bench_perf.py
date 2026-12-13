@@ -3,7 +3,7 @@
 Benchmarks:
 1. `--mode sqlite-sql`: Inserts N synthetic step traces (default 50k) and compares
    full-table scan vs composite index `(run_id, error_category, created_at DESC)` P50/P99 & EXPLAIN.
-2. `--mode docker-pool`: Compares Cold `docker run` vs Warm Pool `docker exec` P50/P99 latency
+2. `--mode docker-pool`: Measures cold, zero-gap burst and steady latency
    (requires OrbStack / Docker running + `make sandbox-build`).
 """
 
@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import random
 import sqlite3
 import statistics
@@ -19,16 +20,18 @@ import tempfile
 import time
 from pathlib import Path
 
-from veriflow.config import get_settings
-from veriflow.sandbox.docker_pool import DockerSandboxPool
+from veriflow.config import SandboxSettings
+from veriflow.sandbox.docker_pool import DockerSandboxPool, TimedExecution
 
 
 def percentile(values: list[float], p: float) -> float:
     if not values:
         return 0.0
-    ordered = sorted(values)
-    idx = min(len(ordered) - 1, max(0, int(round((p / 100.0) * (len(ordered) - 1)))))
-    return round(ordered[idx], 3)
+    if p == 50:
+        return round(statistics.median(values), 3)
+    # Nearest rank. For 20 observations the empirical p99 is the maximum.
+    idx = min(len(values) - 1, max(0, math.ceil(p * len(values) / 100) - 1))
+    return round(sorted(values)[idx], 3)
 
 
 def bench_sqlite_index(num_rows: int = 50_000, trials: int = 30) -> dict[str, object]:
@@ -107,42 +110,66 @@ def bench_sqlite_index(num_rows: int = 50_000, trials: int = 30) -> dict[str, ob
     }
 
 
-async def bench_docker_pool(trials: int = 10) -> dict[str, object]:
-    settings = get_settings()
-    code = "def task_func(x):\n    return x * 2\n"
-    test_code = (
-        "import unittest\n"
-        "class T(unittest.TestCase):\n"
-        "    def test_ok(self):\n"
-        "        self.assertEqual(task_func(21), 42)\n"
-    )
+_CODE = "def task_func(x):\n    return x * 2\n"
+_TEST = """import unittest
+class T(unittest.TestCase):
+    def test_ok(self):
+        self.assertEqual(task_func(21), 42)
+"""
+_METRICS = ("acquire_wait_ms", "exec_ms", "total_ms")
 
-    cold_pool = DockerSandboxPool(settings, warm_pool=False)
-    warm_pool = DockerSandboxPool(settings, warm_pool=True)
-    cold_ms: list[float] = []
-    warm_ms: list[float] = []
 
-    for _ in range(trials):
-        res = await cold_pool.execute(code, test_code)
-        assert res.passed, res.stderr
-        cold_ms.append(res.duration_ms)
-
-    await warm_pool.start()
+async def _measure_pool(settings: SandboxSettings, mode: str, trials: int) -> dict[str, object]:
+    pool = DockerSandboxPool(settings, warm_pool=mode != "cold")
+    results: list[TimedExecution] = []
     try:
-        for _ in range(trials):
-            res = await warm_pool.execute(code, test_code)
-            assert res.passed, res.stderr
-            warm_ms.append(res.duration_ms)
+        await pool.start()
+        if mode == "warm_burst":
+            # Zero inter-arrival time: all requests are submitted in the same event-loop turn.
+            results = list(
+                await asyncio.gather(*(pool.execute_timed(_CODE, _TEST) for _ in range(trials)))
+            )
+        else:
+            for _ in range(trials):
+                if mode == "warm_steady":
+                    await pool.wait_until_full()
+                results.append(await pool.execute_timed(_CODE, _TEST))
     finally:
-        await warm_pool.stop()
+        await pool.stop()
 
-    speedup = round(statistics.median(cold_ms) / max(0.001, statistics.median(warm_ms)), 2)
+    rows = [
+        {
+            **{key: round(getattr(t, key), 3) for key in _METRICS},
+            "passed": t.result.passed,
+            "error_category": t.result.error_category.value,
+        }
+        for t in results
+    ]
     return {
-        "benchmark": "docker_cold_vs_warm_pool",
-        "trials": trials,
-        "cold_ms": {"p50": percentile(cold_ms, 50), "p99": percentile(cold_ms, 99)},
-        "warm_ms": {"p50": percentile(warm_ms, 50), "p99": percentile(warm_ms, 99)},
-        "p50_speedup_x": speedup,
+        "failures": sum(not t.result.passed for t in results),
+        "leaked_containers": await pool.remaining(),
+        **{
+            key: {f"p{p}": percentile([row[key] for row in rows], p) for p in (50, 99)}
+            for key in _METRICS
+        },
+        "samples": rows,
+    }
+
+
+async def bench_docker_pool(trials: int = 20) -> dict[str, object]:
+    if trials < 1:
+        raise ValueError("trials must be positive")
+    settings = SandboxSettings()
+    groups = {
+        mode: await _measure_pool(settings, mode, trials)
+        for mode in ("cold", "warm_burst", "warm_steady")
+    }
+    return {
+        "benchmark": "docker_single_use",
+        "trials_per_group": trials,
+        "pool_size": settings.veriflow_sandbox_pool_size,
+        "groups": groups,
+        "ok": all(not (g["failures"] or g["leaked_containers"]) for g in groups.values()),
     }
 
 
@@ -158,6 +185,8 @@ def main() -> None:
     else:
         res = asyncio.run(bench_docker_pool(trials=args.trials))
     print(json.dumps(res, indent=2, ensure_ascii=False))
+    if res.get("ok") is False:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

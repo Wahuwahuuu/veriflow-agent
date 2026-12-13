@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse
 
 from veriflow.api.templates import render_run_detail_html, render_runs_index_html
 from veriflow.config import Settings
+from veriflow.eval.blind_verify import public_trace
 from veriflow.eval.dataset import get_builtin_smoke_tasks
 from veriflow.observability.logging import trace_id_var
 from veriflow.observability.metrics import render_prometheus_metrics
@@ -102,6 +103,8 @@ def create_app(
             selected = [t for t in all_tasks if t.task_id in set(req.task_ids)]
         else:
             selected = all_tasks[: req.max_tasks]
+        if any(t.split != req.dataset_split for t in selected):
+            raise HTTPException(status_code=400, detail="Dataset split does not match tasks")
         if not selected:
             raise HTTPException(status_code=400, detail="No matching benchmark tasks found")
 
@@ -162,7 +165,8 @@ def create_app(
         run = await container.store.get_run(run_id)
         if run is None:
             raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
-        return await container.store.list_steps(run_id, task_id=task_id)
+        traces = await container.store.list_steps(run_id, task_id=task_id)
+        return [public_trace(t) for t in traces]
 
     @app.get("/ui", response_class=HTMLResponse)
     async def ui_index() -> HTMLResponse:
@@ -177,6 +181,8 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
         tasks = await container.store.list_tasks(run_id)
         traces = await container.store.list_steps(run_id)
-        return HTMLResponse(content=render_run_detail_html(run, tasks, traces))
+        return HTMLResponse(
+            content=render_run_detail_html(run, tasks, [public_trace(t) for t in traces])
+        )
 
     return app

@@ -18,7 +18,8 @@ build/
 *.egg-info/
 
 # Local runtime state & eval artifacts
-data/
+data/*
+!data/bcb_hard_manifest.json
 outputs/
 *.db
 *.db-shm

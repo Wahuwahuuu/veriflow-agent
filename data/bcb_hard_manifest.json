@@ -1,0 +1,960 @@
+{
+  "dataset": "bigcode/bigcodebench-hard",
+  "evolution": [
+    {
+      "libs": [
+        "bs4",
+        "re",
+        "requests",
+        "urllib"
+      ],
+      "primary_lib": "bs4",
+      "task_id": "BigCodeBench/1124"
+    },
+    {
+      "libs": [
+        "bs4",
+        "json",
+        "re",
+        "requests"
+      ],
+      "primary_lib": "bs4",
+      "task_id": "BigCodeBench/1137"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "scipy"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/654"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "pandas"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/513"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "sklearn"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/443"
+    },
+    {
+      "libs": [
+        "collections",
+        "csv",
+        "matplotlib",
+        "unicodedata"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/579"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "pandas"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/636"
+    },
+    {
+      "libs": [
+        "collections",
+        "matplotlib",
+        "numpy",
+        "scipy"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/532"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "scipy"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/267"
+    },
+    {
+      "libs": [
+        "collections",
+        "matplotlib",
+        "re",
+        "urllib"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/1004"
+    },
+    {
+      "libs": [
+        "collections",
+        "csv",
+        "matplotlib",
+        "pandas"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/528"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "pandas"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/553"
+    },
+    {
+      "libs": [
+        "datetime",
+        "matplotlib",
+        "pandas"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/560"
+    },
+    {
+      "libs": [
+        "math",
+        "matplotlib",
+        "numpy"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/399"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "pandas"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/567"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "scipy"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/574"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "pandas"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/477"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "scipy"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/915"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "pandas",
+        "random"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/637"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "scipy",
+        "sklearn"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/89"
+    },
+    {
+      "libs": [
+        "numpy",
+        "pandas",
+        "scipy"
+      ],
+      "primary_lib": "numpy",
+      "task_id": "BigCodeBench/879"
+    },
+    {
+      "libs": [
+        "collections",
+        "csv",
+        "json",
+        "numpy"
+      ],
+      "primary_lib": "numpy",
+      "task_id": "BigCodeBench/763"
+    },
+    {
+      "libs": [
+        "datetime",
+        "numpy",
+        "pandas"
+      ],
+      "primary_lib": "numpy",
+      "task_id": "BigCodeBench/503"
+    },
+    {
+      "libs": [
+        "itertools",
+        "numpy",
+        "pandas"
+      ],
+      "primary_lib": "numpy",
+      "task_id": "BigCodeBench/870"
+    },
+    {
+      "libs": [
+        "itertools",
+        "numpy",
+        "pandas"
+      ],
+      "primary_lib": "numpy",
+      "task_id": "BigCodeBench/1057"
+    },
+    {
+      "libs": [
+        "json",
+        "pandas",
+        "re"
+      ],
+      "primary_lib": "pandas",
+      "task_id": "BigCodeBench/458"
+    },
+    {
+      "libs": [
+        "json",
+        "os",
+        "pandas",
+        "shutil"
+      ],
+      "primary_lib": "pandas",
+      "task_id": "BigCodeBench/678"
+    },
+    {
+      "libs": [
+        "glob",
+        "os",
+        "pandas"
+      ],
+      "primary_lib": "pandas",
+      "task_id": "BigCodeBench/123"
+    },
+    {
+      "libs": [
+        "datetime",
+        "pandas",
+        "random"
+      ],
+      "primary_lib": "pandas",
+      "task_id": "BigCodeBench/120"
+    },
+    {
+      "libs": [
+        "datetime",
+        "pandas",
+        "random"
+      ],
+      "primary_lib": "pandas",
+      "task_id": "BigCodeBench/952"
+    },
+    {
+      "libs": [
+        "datetime",
+        "pandas",
+        "re"
+      ],
+      "primary_lib": "pandas",
+      "task_id": "BigCodeBench/161"
+    },
+    {
+      "libs": [
+        "datetime",
+        "json",
+        "os",
+        "requests"
+      ],
+      "primary_lib": "requests",
+      "task_id": "BigCodeBench/1129"
+    },
+    {
+      "libs": [
+        "ipaddress",
+        "socket",
+        "threading"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/147"
+    },
+    {
+      "libs": [
+        "glob",
+        "os",
+        "shutil",
+        "time",
+        "warnings"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/857"
+    },
+    {
+      "libs": [
+        "base64",
+        "binascii",
+        "codecs",
+        "urllib"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/990"
+    },
+    {
+      "libs": [
+        "os",
+        "re",
+        "shutil",
+        "zipfile"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/906"
+    },
+    {
+      "libs": [
+        "cgi",
+        "http",
+        "json"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/273"
+    },
+    {
+      "libs": [
+        "glob",
+        "os",
+        "subprocess"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/785"
+    },
+    {
+      "libs": [
+        "csv",
+        "os",
+        "pathlib",
+        "re"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/771"
+    },
+    {
+      "libs": [
+        "os",
+        "pathlib",
+        "shutil"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/765"
+    },
+    {
+      "libs": [
+        "glob",
+        "os",
+        "shutil"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/454"
+    },
+    {
+      "libs": [
+        "collections",
+        "itertools",
+        "string"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/928"
+    },
+    {
+      "libs": [
+        "glob",
+        "os",
+        "zipfile"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/19"
+    },
+    {
+      "libs": [
+        "csv",
+        "datetime",
+        "os",
+        "random",
+        "shutil"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/594"
+    },
+    {
+      "libs": [
+        "hashlib",
+        "os",
+        "tarfile",
+        "urllib"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/998"
+    },
+    {
+      "libs": [
+        "ftplib",
+        "os",
+        "subprocess"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/13"
+    },
+    {
+      "libs": [
+        "glob",
+        "os",
+        "pathlib",
+        "zipfile"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/963"
+    },
+    {
+      "libs": [
+        "glob",
+        "os",
+        "subprocess",
+        "sys"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/326"
+    },
+    {
+      "libs": [
+        "os",
+        "requests",
+        "zipfile"
+      ],
+      "primary_lib": "requests",
+      "task_id": "BigCodeBench/1006"
+    }
+  ],
+  "funnel": {
+    "N_verified": 99,
+    "eligible": 110,
+    "evolution": 49,
+    "failed": 11,
+    "failure_categories": {
+      "ASSERTION": 2,
+      "IMPORT": 7,
+      "RUNTIME": 1,
+      "TIMEOUT": 1
+    },
+    "held_out": 49,
+    "loaded": 148,
+    "minimum": 60,
+    "reserve": 1,
+    "unsupported": 38
+  },
+  "held_out": [
+    {
+      "libs": [
+        "bs4",
+        "csv",
+        "requests",
+        "urllib"
+      ],
+      "primary_lib": "bs4",
+      "task_id": "BigCodeBench/1013"
+    },
+    {
+      "libs": [
+        "bs4",
+        "pandas",
+        "requests"
+      ],
+      "primary_lib": "bs4",
+      "task_id": "BigCodeBench/129"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "scipy"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/445"
+    },
+    {
+      "libs": [
+        "collections",
+        "matplotlib",
+        "numpy",
+        "re"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/955"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "scipy"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/239"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "pandas"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/511"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "pandas",
+        "sklearn"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/93"
+    },
+    {
+      "libs": [
+        "datetime",
+        "matplotlib",
+        "pandas",
+        "random"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/100"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "random"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/897"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "pandas",
+        "sklearn"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/92"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "pandas"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/208"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "re"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/162"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "pandas",
+        "sklearn"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/1053"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "pandas",
+        "sklearn"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/914"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "sklearn"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/241"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "pandas"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/942"
+    },
+    {
+      "libs": [
+        "collections",
+        "datetime",
+        "matplotlib"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/367"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "pandas"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/139"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "numpy",
+        "scipy"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/582"
+    },
+    {
+      "libs": [
+        "matplotlib",
+        "random",
+        "time"
+      ],
+      "primary_lib": "matplotlib",
+      "task_id": "BigCodeBench/124"
+    },
+    {
+      "libs": [
+        "numpy",
+        "pandas",
+        "sklearn"
+      ],
+      "primary_lib": "numpy",
+      "task_id": "BigCodeBench/752"
+    },
+    {
+      "libs": [
+        "numpy",
+        "pandas",
+        "sklearn"
+      ],
+      "primary_lib": "numpy",
+      "task_id": "BigCodeBench/945"
+    },
+    {
+      "libs": [
+        "numpy",
+        "pandas",
+        "sklearn"
+      ],
+      "primary_lib": "numpy",
+      "task_id": "BigCodeBench/969"
+    },
+    {
+      "libs": [
+        "datetime",
+        "numpy",
+        "pandas"
+      ],
+      "primary_lib": "numpy",
+      "task_id": "BigCodeBench/486"
+    },
+    {
+      "libs": [
+        "collections",
+        "json",
+        "numpy",
+        "pandas"
+      ],
+      "primary_lib": "numpy",
+      "task_id": "BigCodeBench/526"
+    },
+    {
+      "libs": [
+        "pandas",
+        "re",
+        "sklearn"
+      ],
+      "primary_lib": "pandas",
+      "task_id": "BigCodeBench/184"
+    },
+    {
+      "libs": [
+        "datetime",
+        "pandas",
+        "random"
+      ],
+      "primary_lib": "pandas",
+      "task_id": "BigCodeBench/492"
+    },
+    {
+      "libs": [
+        "json",
+        "math",
+        "os",
+        "pandas"
+      ],
+      "primary_lib": "pandas",
+      "task_id": "BigCodeBench/985"
+    },
+    {
+      "libs": [
+        "datetime",
+        "os",
+        "pandas"
+      ],
+      "primary_lib": "pandas",
+      "task_id": "BigCodeBench/1022"
+    },
+    {
+      "libs": [
+        "pandas",
+        "random",
+        "statistics"
+      ],
+      "primary_lib": "pandas",
+      "task_id": "BigCodeBench/308"
+    },
+    {
+      "libs": [
+        "csv",
+        "difflib",
+        "pandas"
+      ],
+      "primary_lib": "pandas",
+      "task_id": "BigCodeBench/509"
+    },
+    {
+      "libs": [
+        "os",
+        "requests",
+        "zipfile"
+      ],
+      "primary_lib": "requests",
+      "task_id": "BigCodeBench/211"
+    },
+    {
+      "libs": [
+        "os",
+        "random",
+        "shutil"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/368"
+    },
+    {
+      "libs": [
+        "cgi",
+        "email",
+        "http",
+        "json",
+        "smtplib"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/274"
+    },
+    {
+      "libs": [
+        "csv",
+        "datetime",
+        "os",
+        "random"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/720"
+    },
+    {
+      "libs": [
+        "os",
+        "pathlib",
+        "re"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/988"
+    },
+    {
+      "libs": [
+        "csv",
+        "os",
+        "random",
+        "statistics"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/310"
+    },
+    {
+      "libs": [
+        "os",
+        "re",
+        "zipfile"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/777"
+    },
+    {
+      "libs": [
+        "hashlib",
+        "os",
+        "ssl"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/1039"
+    },
+    {
+      "libs": [
+        "datetime",
+        "os",
+        "pathlib"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/971"
+    },
+    {
+      "libs": [
+        "os",
+        "subprocess",
+        "sys",
+        "time"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/346"
+    },
+    {
+      "libs": [
+        "csv",
+        "os",
+        "subprocess"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/15"
+    },
+    {
+      "libs": [
+        "csv",
+        "datetime",
+        "os",
+        "random"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/592"
+    },
+    {
+      "libs": [
+        "functools",
+        "itertools",
+        "math"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/854"
+    },
+    {
+      "libs": [
+        "subprocess",
+        "threading",
+        "time"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/324"
+    },
+    {
+      "libs": [
+        "collections",
+        "csv",
+        "os"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/800"
+    },
+    {
+      "libs": [
+        "email",
+        "getpass",
+        "smtplib"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/1042"
+    },
+    {
+      "libs": [
+        "collections",
+        "csv",
+        "os",
+        "urllib"
+      ],
+      "primary_lib": "stdlib",
+      "task_id": "BigCodeBench/999"
+    },
+    {
+      "libs": [
+        "bs4",
+        "csv",
+        "os",
+        "urllib"
+      ],
+      "primary_lib": "bs4",
+      "task_id": "BigCodeBench/723"
+    }
+  ],
+  "parquet_sha256": "4249a9c44eeac49d7fca73aa97c5ecf1f3561b99596399646b376bc127e3a34e",
+  "python": "3.11",
+  "reserve": [
+    {
+      "libs": [
+        "codecs",
+        "datetime",
+        "numpy",
+        "pandas",
+        "re"
+      ],
+      "primary_lib": "numpy",
+      "task_id": "BigCodeBench/760"
+    }
+  ],
+  "revision": "298d2cc7b96612e15e47313c3603ee124cee0c1f",
+  "seed": "veriflow-2026",
+  "split": "v0.1.2"
+}

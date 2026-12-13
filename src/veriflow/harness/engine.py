@@ -13,6 +13,7 @@ from veriflow.context.compressor import (
     extract_python_code,
 )
 from veriflow.context.sanitizer import wrap_untrusted_output
+from veriflow.eval.blind_verify import EvolutionScore, blind_verify
 from veriflow.harness.circuit_breaker import HarnessCircuitBreaker
 from veriflow.llm.prompts import (
     build_initial_codegen_messages,
@@ -112,6 +113,9 @@ class HarnessEngine:
         crash_after_step: int | None,
         t_start: float,
     ) -> TaskRecord:
+        run = await self._store.get_run(run_id)
+        if run is None or run.dataset_split != task.split:
+            raise ValueError("Task and persisted run must have the same split")
         exec_id = f"{run_id}:{task.task_id}"
         existing_task = await self._store.get_task(run_id, task.task_id)
         if existing_task and existing_task.status in (
@@ -190,7 +194,7 @@ class HarnessEngine:
         if mode != RunMode.ZERO_SHOT:
             self_test_code = await self._get_or_create_selftest(
                 run_id=run_id,
-                task=task,
+                instruct_prompt=task.instruct_prompt,
                 candidate_code=current_code,
                 record=record,
                 step_by_key=step_by_key,
@@ -271,7 +275,9 @@ class HarnessEngine:
                     break
 
                 # Repair step with strict untrusted-data boundary isolation
-                wrapped_err, _ = wrap_untrusted_output(st_trace.stderr_compact or st_trace.stderr_raw)
+                wrapped_err, _ = wrap_untrusted_output(
+                    st_trace.stderr_compact or st_trace.stderr_raw
+                )
                 repair_msgs = build_repair_messages(
                     instruct_prompt=task.instruct_prompt,
                     current_code=current_code,
@@ -326,24 +332,19 @@ class HarnessEngine:
         if cached_verify is not None:
             verify_trace = cached_verify
         else:
-            sb_verify = await self._sandbox.execute(current_code, task.hidden_test)
-            compact_v, sig_v = compress_traceback(sb_verify.stderr)
+            score = await blind_verify(task, current_code, self._sandbox)
             verify_trace = StepTrace(
                 run_id=run_id,
                 task_id=task.task_id,
                 step_idx=verify_step_idx,
                 phase=StepPhase.BLIND_VERIFY,
                 idempotency_key=verify_idem_key,
-                code_snapshot=current_code,
-                exit_code=sb_verify.exit_code,
-                passed=sb_verify.passed,
-                error_category=sb_verify.error_category,
-                error_signature=sig_v,
-                stderr_raw=sb_verify.stderr,
-                stderr_compact=compact_v,
-                raw_stderr_chars=len(sb_verify.stderr),
-                compact_stderr_chars=len(compact_v),
-                sandbox_ms=sb_verify.duration_ms,
+                code_snapshot="",
+                exit_code=score.exit_code,
+                passed=score.passed,
+                error_category=score.error_category,
+                error_signature=score.error_type if isinstance(score, EvolutionScore) else "",
+                sandbox_ms=score.duration_ms,
             )
             await self._store.record_step(verify_trace)
 
@@ -372,7 +373,7 @@ class HarnessEngine:
         self,
         *,
         run_id: str,
-        task: BenchmarkTask,
+        instruct_prompt: str,
         candidate_code: str,
         record: TaskRecord,
         step_by_key: dict[tuple[int, StepPhase], StepTrace],
@@ -381,18 +382,18 @@ class HarnessEngine:
         if (0, StepPhase.SELF_TEST) in step_by_key:
             return step_by_key[(0, StepPhase.SELF_TEST)].code_snapshot
 
-        msgs = build_selftest_messages(task.instruct_prompt, candidate_code)
+        msgs = build_selftest_messages(instruct_prompt, candidate_code)
         resp = await self._llm.complete(
             msgs, model=self._settings.fast_model, temperature=0.0, max_tokens=1024
         )
         test_code = extract_python_code(resp.content)
         trace = StepTrace(
             run_id=run_id,
-            task_id=task.task_id,
+            task_id=record.task_id,
             step_idx=0,
             phase=StepPhase.SELF_TEST,
             idempotency_key=make_idempotency_key(
-                run_id, task.task_id, 0, StepPhase.SELF_TEST, test_code
+                run_id, record.task_id, 0, StepPhase.SELF_TEST, test_code
             ),
             code_snapshot=test_code,
             passed=True,

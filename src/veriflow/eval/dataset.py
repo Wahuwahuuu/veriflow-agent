@@ -1,37 +1,61 @@
-"""Benchmark datasets: built-in offline smoke tasks & BigCodeBench-Hard loader.
-
-Milestone M1 executes `verify_canonical_zero_noise` inside `DockerSandboxPool`
-to produce the deterministic 50/50 stratified `evolution` / `held_out` manifest.
-"""
+"""Pinned BigCodeBench-Hard references, deterministic splits and offline smoke tasks."""
 
 from __future__ import annotations
 
 import ast
+import asyncio
 import hashlib
+import io
+import os
+import re
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
+from urllib.parse import urlsplit
+from urllib.request import urlopen
 
+from veriflow.eval.blind_verify import BlindScore, blind_verify
 from veriflow.protocols import SandboxBackend
-from veriflow.schemas import BenchmarkTask, DatasetSplit
+from veriflow.schemas import BenchmarkTask, DatasetSplit, FailureCategory
 
-# Core scientific/engineering libs installed in Dockerfile.sandbox (+ Python stdlib)
-CORE_SANDBOX_LIBS: frozenset[str] = frozenset(
+DATASET = "bigcode/bigcodebench-hard"
+SPLIT = "v0.1.2"
+REVISION = "298d2cc7b96612e15e47313c3603ee124cee0c1f"
+PARQUET_SHA256 = "4249a9c44eeac49d7fca73aa97c5ecf1f3561b99596399646b376bc127e3a34e"
+SEED = "veriflow-2026"
+
+CORE_SANDBOX_LIBS = frozenset(
     {
         "numpy",
         "pandas",
         "scipy",
         "matplotlib",
         "sklearn",
-        "scikit-learn",
         "requests",
         "bs4",
-        "beautifulsoup4",
         "PIL",
-        "pillow",
         "sympy",
         "networkx",
     }
 )
+_ALIASES = {
+    "scikit-learn": "sklearn",
+    "scikit_learn": "sklearn",
+    "beautifulsoup4": "bs4",
+    "pillow": "PIL",
+    "pil": "PIL",
+}
+
+# Supported host interpreters are 3.11 and 3.12. Match the 3.11 sandbox on either host.
+STDLIB_311 = (sys.stdlib_module_names - {"_pydatetime", "_pylong", "_sha2"}) | {
+    "_bootsubprocess",
+    "_sha256",
+    "_sha512",
+    "asynchat",
+    "asyncore",
+    "distutils",
+    "imp",
+    "smtpd",
+}
 
 
 def get_builtin_smoke_tasks() -> list[BenchmarkTask]:
@@ -145,93 +169,143 @@ def get_builtin_smoke_tasks() -> list[BenchmarkTask]:
     ]
 
 
-def _parse_libs(raw_libs: object) -> list[str]:
-    if isinstance(raw_libs, list):
-        return [str(x) for x in raw_libs]
-    if isinstance(raw_libs, str):
-        try:
-            parsed = ast.literal_eval(raw_libs)
-            if isinstance(parsed, list):
-                return [str(x) for x in parsed]
-        except (SyntaxError, ValueError):
-            return [s.strip() for s in raw_libs.split(",") if s.strip()]
-    return []
+def _normalize(lib: str) -> str:
+    top = lib.strip().partition(".")[0]
+    return _ALIASES.get(top.lower(), top)
+
+
+def _parse_libs(raw: object) -> list[str]:
+    if isinstance(raw, str):
+        raw = ast.literal_eval(raw) if raw.strip().startswith("[") else raw.split(",")
+    if not isinstance(raw, list) or not all(isinstance(x, str) and x.strip() for x in raw):
+        raise ValueError("Invalid dependency metadata")
+    return sorted({_normalize(lib) for lib in raw})
 
 
 def is_core_lib_compatible(libs: list[str]) -> bool:
-    stdlib = sys.stdlib_module_names
-    for lib in libs:
-        top = lib.split(".")[0]
-        if top not in stdlib and top not in CORE_SANDBOX_LIBS:
-            return False
-    return True
+    return all(_normalize(lib) in STDLIB_311 | CORE_SANDBOX_LIBS for lib in libs)
+
+
+def primary_library(task: BenchmarkTask) -> str:
+    return min({_normalize(lib) for lib in task.libs} - STDLIB_311, default="stdlib")
+
+
+def _download_parquet() -> bytes:
+    # Bypass dataset code, implicit HF auth and disk caches. Authenticate the bytes
+    # before parsing, including when a temporary HF_ENDPOINT is supplied.
+    base = os.environ.get("HF_ENDPOINT", "https://huggingface.co").rstrip("/")
+    url = urlsplit(base)
+    if (
+        url.scheme != "https"
+        or not url.hostname
+        or url.username is not None
+        or url.query
+        or url.fragment
+    ):
+        raise ValueError("HF_ENDPOINT must be an HTTPS origin without credentials")
+    path = f"datasets/{DATASET}/resolve/{REVISION}/data/{SPLIT}-00000-of-00001.parquet"
+    with urlopen(f"{base}/{path}", timeout=60) as response:
+        data = response.read(551903 + 1)
+    if hashlib.sha256(data).hexdigest() != PARQUET_SHA256:
+        raise ValueError("Dataset SHA-256 mismatch")
+    return data
+
+
+def _from_row(row: dict[str, str]) -> BenchmarkTask:
+    if not re.fullmatch(r"BigCodeBench/[0-9]+", row["task_id"]):
+        raise ValueError("Invalid BigCodeBench task ID")
+    if not all(row[k].strip() for k in ("complete_prompt", "canonical_solution", "test")):
+        raise ValueError("Incomplete reference row")
+    return BenchmarkTask(
+        task_id=row["task_id"],
+        libs=_parse_libs(row["libs"]),
+        instruct_prompt=row["instruct_prompt"],
+        hidden_test=row["test"],
+        canonical_solution=row["complete_prompt"] + "\n" + row["canonical_solution"],
+        entry_point=row["entry_point"],
+    )
 
 
 def load_bigcodebench_hard(*, core_libs_only: bool = True) -> list[BenchmarkTask]:
-    """Load `bigcode/bigcodebench-hard` from HuggingFace datasets (requires `[eval]` extra)."""
     try:
-        from datasets import load_dataset
-    except ImportError as exc:
-        raise RuntimeError(
-            "HuggingFace `datasets` not installed. Run `uv sync --extra eval` to load BigCodeBench-Hard."
-        ) from exc
+        import pyarrow.parquet as pq
+    except ImportError:
+        raise RuntimeError("Run make sync-eval before loading BigCodeBench-Hard") from None
 
-    ds = load_dataset("bigcode/bigcodebench-hard", split="v0.1.2")
-    tasks: list[BenchmarkTask] = []
-    for row in ds:
-        libs = _parse_libs(row.get("libs", []))
-        if core_libs_only and not is_core_lib_compatible(libs):
-            continue
-        tasks.append(
-            BenchmarkTask(
-                task_id=str(row["task_id"]),
-                instruct_prompt=str(row["instruct_prompt"]),
-                hidden_test=str(row["test"]),
-                libs=libs,
-                canonical_solution=str(row.get("canonical_solution", "")),
-                entry_point=str(row.get("entry_point", "task_func")),
-            )
-        )
-    return tasks
+    table = pq.read_table(
+        io.BytesIO(_download_parquet()),
+        use_threads=False,
+        columns=[
+            "task_id",
+            "libs",
+            "instruct_prompt",
+            "test",
+            "complete_prompt",
+            "canonical_solution",
+            "entry_point",
+        ],
+    )
+    tasks = [_from_row(row) for row in table.to_pylist()]
+    if len(tasks) != 148 or len({t.task_id for t in tasks}) != len(tasks):
+        raise ValueError("Unexpected task count or duplicate IDs in pinned split")
+    return [t for t in tasks if not core_libs_only or is_core_lib_compatible(t.libs)]
 
 
 async def filter_zero_noise_tasks(
-    tasks: list[BenchmarkTask], sandbox: SandboxBackend
+    tasks: list[BenchmarkTask],
+    sandbox: SandboxBackend,
+    *,
+    concurrency: int = 1,
+    failures: Counter[FailureCategory] | None = None,
 ) -> tuple[list[BenchmarkTask], list[str]]:
-    """Gate 1: Execute every task's canonical_solution + hidden_test inside sandbox.
+    """Only the blind boundary receives a suite. Bound work before the lease timer starts."""
+    if concurrency < 1:
+        raise ValueError("concurrency must be positive")
+    slots = asyncio.Semaphore(concurrency)
 
-    Only 100% green tasks survive, eliminating false-negative environment noise.
-    """
-    passed_tasks: list[BenchmarkTask] = []
-    dropped_ids: list[str] = []
-    for task in tasks:
-        res = await sandbox.execute(task.canonical_solution, task.hidden_test)
-        if res.passed:
-            passed_tasks.append(task)
+    async def verify(task: BenchmarkTask) -> BlindScore:
+        async with slots:
+            return await blind_verify(task, task.canonical_solution, sandbox)
+
+    scores = await asyncio.gather(*(verify(t) for t in tasks))
+    passed, dropped = [], []
+    for task, score in zip(tasks, scores, strict=True):
+        if score.passed and score.exit_code == 0 and score.error_category == FailureCategory.NONE:
+            passed.append(task)
         else:
-            dropped_ids.append(task.task_id)
-    return passed_tasks, dropped_ids
+            dropped.append(task.task_id)
+            if failures is not None:
+                failures[score.error_category] += 1
+    return passed, dropped
 
 
 def split_evolution_heldout(
-    tasks: list[BenchmarkTask], *, seed: str = "veriflow-2026"
+    tasks: list[BenchmarkTask], *, seed: str = SEED
 ) -> tuple[list[BenchmarkTask], list[BenchmarkTask]]:
-    """Deterministic 50/50 stratified split by primary library to guarantee zero test leakage."""
-    buckets: dict[str, list[BenchmarkTask]] = defaultdict(list)
-    for t in tasks:
-        primary_lib = sorted(t.libs)[0] if t.libs else "stdlib"
-        buckets[primary_lib].append(t)
+    """Pair within strata, then pair the odd tails globally. At most one remains."""
+    if len({t.task_id for t in tasks}) != len(tasks):
+        raise ValueError("Duplicate task IDs")
 
-    evolution: list[BenchmarkTask] = []
-    held_out: list[BenchmarkTask] = []
-    for lib_key in sorted(buckets):
-        group = sorted(
-            buckets[lib_key],
-            key=lambda x: hashlib.sha256(f"{seed}:{x.task_id}".encode()).hexdigest(),
-        )
-        for idx, task in enumerate(group):
-            if idx % 2 == 0:
-                evolution.append(task.model_copy(update={"split": DatasetSplit.EVOLUTION}))
-            else:
-                held_out.append(task.model_copy(update={"split": DatasetSplit.HELD_OUT}))
-    return evolution, held_out
+    def rank(task: BenchmarkTask) -> bytes:
+        return hashlib.sha256(f"{seed}:{task.task_id}".encode()).digest()
+
+    buckets: dict[str, list[BenchmarkTask]] = defaultdict(list)
+    for task in tasks:
+        buckets[primary_library(task)].append(task)
+
+    evolution, held_out, tails = [], [], []
+    for key in sorted(buckets):
+        group = sorted(buckets[key], key=rank)
+        if len(group) % 2:
+            tails.append(group.pop())
+        evolution.extend(group[::2])
+        held_out.extend(group[1::2])
+    tails.sort(key=rank)
+    if len(tails) % 2:
+        tails.pop()  # Highest-ranked tail is the deterministic reserve.
+    evolution.extend(tails[::2])
+    held_out.extend(tails[1::2])
+    return (
+        [t.model_copy(update={"split": DatasetSplit.EVOLUTION}) for t in evolution],
+        [t.model_copy(update={"split": DatasetSplit.HELD_OUT}) for t in held_out],
+    )

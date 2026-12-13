@@ -13,7 +13,19 @@ from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-class Settings(BaseSettings):
+class SandboxSettings(BaseSettings):
+    """Only sandbox limits, without a dotenv file or provider credential fields."""
+
+    # --- Sandbox Guardrails ---
+    veriflow_sandbox_image: str = Field(default="veriflow-sandbox:py311")
+    veriflow_sandbox_pool_size: int = Field(default=4, ge=1, le=32)
+    veriflow_sandbox_timeout_sec: int = Field(default=15, ge=1, le=120)
+    veriflow_sandbox_memory_limit: str = Field(default="512m")
+    veriflow_sandbox_cpu_limit: float = Field(default=1.0, gt=0.1, le=8.0)
+    veriflow_sandbox_pids_limit: int = Field(default=64, ge=16, le=512)
+
+
+class Settings(SandboxSettings):
     """Typed runtime configuration loaded from env vars and optional `.env.local`."""
 
     model_config = SettingsConfigDict(
@@ -35,14 +47,6 @@ class Settings(BaseSettings):
         default="postgresql://veriflow:veriflow@localhost:5432/veriflow"
     )
     veriflow_redis_url: str = Field(default="redis://localhost:6379/0")
-
-    # --- Sandbox Guardrails ---
-    veriflow_sandbox_image: str = Field(default="veriflow-sandbox:py311")
-    veriflow_sandbox_pool_size: int = Field(default=4, ge=1, le=32)
-    veriflow_sandbox_timeout_sec: int = Field(default=15, ge=1, le=120)
-    veriflow_sandbox_memory_limit: str = Field(default="512m")
-    veriflow_sandbox_cpu_limit: float = Field(default=1.0, gt=0.1, le=8.0)
-    veriflow_sandbox_pids_limit: int = Field(default=64, ge=16, le=512)
 
     # --- Harness & Circuit Breaker Guardrails ---
     veriflow_max_steps: int = Field(default=4, ge=1, le=12)

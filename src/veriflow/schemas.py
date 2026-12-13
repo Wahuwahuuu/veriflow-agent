@@ -65,7 +65,7 @@ class BenchmarkTask(BaseModel):
 
     ANTI-LEAKAGE INVARIANT:
     `hidden_test` MUST NEVER be exposed to the online agent prompt or repair loop.
-    It may only be executed inside `BLIND_VERIFY` (or offline distillation on `EVOLUTION` split).
+    Only `BLIND_VERIFY` may execute it. Distillation uses sanitized EVOLUTION scores.
     """
 
     task_id: str

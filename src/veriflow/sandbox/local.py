@@ -16,11 +16,10 @@ import signal
 import sys
 import tempfile
 import time
-from pathlib import Path
 
 from veriflow.context.compressor import classify_failure
 from veriflow.observability.metrics import SANDBOX_EXEC_SECONDS, SANDBOX_POOL_IDLE
-from veriflow.sandbox.base import build_combined_script
+from veriflow.sandbox.base import check_completion, prepare_program
 from veriflow.schemas import SandboxResult
 
 
@@ -53,13 +52,10 @@ class LocalSubprocessSandbox:
         timeout_sec: int | None = None,
     ) -> SandboxResult:
         effective_timeout = timeout_sec or self._timeout_sec
-        combined = build_combined_script(code, test_code)
+        combined, marker = prepare_program(code, test_code)
         t0 = time.perf_counter()
 
         with tempfile.TemporaryDirectory(prefix="veriflow_local_") as tmpdir:
-            script_path = Path(tmpdir) / "run_eval.py"
-            script_path.write_text(combined, encoding="utf-8")
-
             # Strictly scrubbed env: NEVER inherit *_API_KEY or arbitrary host secrets
             safe_env = {
                 "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
@@ -72,7 +68,11 @@ class LocalSubprocessSandbox:
 
             proc = await asyncio.create_subprocess_exec(
                 self._python,
-                str(script_path),
+                "-I",
+                "-B",
+                "-u",
+                "-",
+                stdin=asyncio.subprocess.PIPE,
                 cwd=tmpdir,
                 env=safe_env,
                 stdout=asyncio.subprocess.PIPE,
@@ -83,7 +83,7 @@ class LocalSubprocessSandbox:
             timed_out = False
             try:
                 stdout_b, stderr_b = await asyncio.wait_for(
-                    proc.communicate(), timeout=effective_timeout
+                    proc.communicate(combined.encode()), timeout=effective_timeout
                 )
             except TimeoutError:
                 timed_out = True
@@ -98,6 +98,7 @@ class LocalSubprocessSandbox:
         if timed_out:
             stderr = f"TimeoutError: Sandbox execution exceeded {effective_timeout}s\n{stderr}"
 
+        exit_code, stderr = check_completion(exit_code, stderr, marker)
         passed = (not timed_out) and exit_code == 0
         category = classify_failure(stderr, exit_code, timed_out)
         SANDBOX_EXEC_SECONDS.labels(

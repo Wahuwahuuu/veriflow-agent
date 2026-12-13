@@ -1,22 +1,15 @@
 # Hardened execution sandbox image for BigCodeBench-Hard core Python library subset.
 # Supports native arm64 (Apple Silicon) and amd64 without heavy 139-library bloat.
-FROM python:3.11-slim
+ARG SANDBOX_BASE=python:3.11-slim
+FROM ${SANDBOX_BASE}
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    MPLBACKEND=Agg \
-    PIP_NO_CACHE_DIR=1
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    MPLBACKEND=Agg MPLCONFIGDIR=/tmp/mpl HOME=/tmp \
+    OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 
-# Minimal native build/runtime libs for numpy/scipy/pillow/matplotlib
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        libgomp1 \
-        libjpeg62-turbo \
-        zlib1g \
-        libpng16-16 \
-    && rm -rf /var/lib/apt/lists/*
-
-# Install curated high-frequency scientific & engineering Python libraries
-RUN pip install --no-cache-dir \
+# Only use prebuilt wheels. No source from the host is part of this build.
+ARG PIP_INDEX_URL
+RUN pip install --disable-pip-version-check --only-binary=:all: --no-cache-dir --timeout 90 \
         numpy==1.26.4 \
         pandas==2.2.3 \
         scipy==1.14.1 \
@@ -29,13 +22,8 @@ RUN pip install --no-cache-dir \
         networkx==3.4.2 \
         pytest==8.3.3
 
-# Drop privileges: execute all untrusted LLM code as non-root user
-RUN useradd --create-home --shell /bin/sh --uid 10001 sandbox \
-    && mkdir -p /workspace \
-    && chown -R sandbox:sandbox /workspace
-
+RUN useradd --no-create-home --shell /bin/sh --uid 10001 sandbox
 USER sandbox
-WORKDIR /workspace
-
-# Default idle command when used in Warm Pool mode (overridden in cold `docker run` mode)
+WORKDIR /tmp
+RUN python -c "import numpy, pandas, scipy, matplotlib, sklearn, requests, bs4, PIL, sympy, networkx"
 CMD ["sleep", "infinity"]

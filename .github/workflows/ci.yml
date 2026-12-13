@@ -17,6 +17,8 @@ jobs:
         run: uv sync --python 3.12 --extra dev
       - name: Lint (ruff)
         run: uv run ruff check src tests scripts
+      - name: Format (ruff)
+        run: uv run ruff format --check src tests scripts
       - name: Typecheck (mypy)
         run: uv run mypy src
       - name: Unit & Integration Tests (pytest)

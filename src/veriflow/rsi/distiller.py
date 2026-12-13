@@ -5,14 +5,16 @@ from __future__ import annotations
 import uuid
 
 from veriflow.config import Settings
+from veriflow.context.sanitizer import wrap_untrusted_output
+from veriflow.eval.blind_verify import safe_error_type
 from veriflow.llm.prompts import SYSTEM_DISTILL_PROMPT
 from veriflow.protocols import EmbeddingProvider, LLMProvider, StateStore
 from veriflow.schemas import (
     BenchmarkTask,
     DatasetSplit,
     ExperienceRule,
-    FailureCategory,
     PatternType,
+    StepPhase,
     StepTrace,
 )
 
@@ -40,18 +42,32 @@ class ExperienceDistiller:
         traces: list[StepTrace],
         candidate_version: str = "candidate",
     ) -> ExperienceRule:
-        # HARD ANTI-LEAKAGE INVARIANT: Never distill from HELD_OUT test split!
-        if task.split == DatasetSplit.HELD_OUT:
-            raise ValueError(
-                f"Anti-leakage violation: refusing to distill experience from HELD_OUT task {task.task_id}"
-            )
+        if task.split != DatasetSplit.EVOLUTION or not traces:
+            raise ValueError("Anti-leakage violation: only EVOLUTION trajectories are eligible")
+        run = await self._store.get_run(traces[0].run_id)
+        if (
+            run is None
+            or run.dataset_split != DatasetSplit.EVOLUTION
+            or any(t.task_id != task.task_id or t.run_id != run.run_id for t in traces)
+        ):
+            raise ValueError("Anti-leakage violation: inconsistent trajectory provenance")
 
-        last_err = next(
-            (t for t in reversed(traces) if not t.passed and (t.stderr_compact or t.stderr_raw)),
+        online = next(
+            (t for t in reversed(traces) if t.phase == StepPhase.SELF_TEST and not t.passed), None
+        )
+        blind = next(
+            (t for t in reversed(traces) if t.phase == StepPhase.BLIND_VERIFY and not t.passed),
             None,
         )
-        error_summary = last_err.stderr_compact if last_err else "Unknown failure"
-        error_category = last_err.error_category if last_err else FailureCategory.RUNTIME
+        failure = blind or online
+        if failure is None:
+            raise ValueError("No eligible failure in trajectory")
+        error_category = failure.error_category
+        # Older blind records may contain raw diagnostics. Only allow known type names.
+        error_summary = safe_error_type(blind.error_signature) if blind else ""
+        if online:
+            diagnostic, _ = wrap_untrusted_output(online.stderr_compact or online.stderr_raw)
+            error_summary += f"\nOnline self-test ({online.error_category.value})\n{diagnostic}"
 
         user_prompt = (
             f"Libraries: {', '.join(task.libs) or 'stdlib'}\n"

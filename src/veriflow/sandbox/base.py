@@ -1,26 +1,47 @@
-"""Shared test packaging utilities for sandbox execution."""
+"""Package Python unittests without inferring success from process exit alone."""
 
 from __future__ import annotations
 
-TEST_HARNESS_FOOTER = """
+import uuid
 
-if __name__ == "__main__":
-    import sys
-    import unittest
 
-    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
-    if suite.countTestCases() == 0:
-        sys.stderr.write("AssertionError: No unittest.TestCase tests discovered in test script\\n")
-        sys.exit(2)
-    runner = unittest.TextTestRunner(verbosity=2)
-    result = runner.run(suite)
-    sys.exit(0 if result.wasSuccessful() else 1)
+def build_combined_script(code: str, test_code: str, *, marker: str = "") -> str:
+    """Load only tests declared by the supplied suite, never candidate test classes."""
+    return f"""\
+import sys, types, unittest
+from unittest import TestCase
+
+candidate = sys.modules['candidate'] = types.ModuleType('candidate')
+tests = sys.modules['verification'] = types.ModuleType('verification')
+try:
+    exec(compile({code!r}, 'candidate.py', 'exec'), vars(candidate))
+    vars(tests).update((k, v) for k, v in vars(candidate).items() if not k.startswith('__'))
+    exec(compile({test_code!r}, 'tests.py', 'exec'), vars(tests))
+except SystemExit:
+    sys.exit('AssertionError: execution ended before test discovery')
+loader = unittest.TestLoader()
+suite = unittest.TestSuite(
+    loader.loadTestsFromTestCase(cls) for cls in vars(tests).values()
+    if isinstance(cls, type) and issubclass(cls, TestCase) and cls.__module__ == tests.__name__
+)
+count = suite.countTestCases()
+if not count:
+    sys.exit('AssertionError: No unittest.TestCase tests discovered')
+result = unittest.TextTestRunner(verbosity=1).run(suite)
+if not result.wasSuccessful():
+    sys.exit(1)
+if result.testsRun != count or result.skipped or result.expectedFailures:
+    sys.exit('AssertionError: test suite did not pass in full')
+sys.stderr.write({marker!r})
 """
 
 
-def build_combined_script(code: str, test_code: str) -> str:
-    """Combine candidate implementation and unittest script into one runnable module."""
-    cleaned_test = test_code.strip()
-    if "unittest.main(" in cleaned_test:
-        return f"{code.rstrip()}\n\n{cleaned_test}\n"
-    return f"{code.rstrip()}\n\n{cleaned_test}\n{TEST_HARNESS_FOOTER}"
+def prepare_program(code: str, test_code: str) -> tuple[str, str]:
+    marker = f"\nVERIFLOW_DONE_{uuid.uuid4().hex}\n"
+    return build_combined_script(code, test_code, marker=marker), marker
+
+
+def check_completion(exit_code: int, stderr: str, marker: str) -> tuple[int, str]:
+    if exit_code == 0 and not stderr.endswith(marker):
+        return 1, "AssertionError: test runner exited without a verdict"
+    return exit_code, stderr.removesuffix(marker)

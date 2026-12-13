@@ -47,6 +47,10 @@ class EvalRunner:
     ) -> RunSummaryResponse:
         effective_run_id = run_id or f"run-{uuid.uuid4().hex[:10]}"
         existing = await self._store.get_run(effective_run_id)
+        if any(t.split != dataset_split for t in tasks) or (
+            existing is not None and existing.dataset_split != dataset_split
+        ):
+            raise ValueError("Refusing to mix dataset splits in a run")
         if existing is None:
             run = RunRecord(
                 run_id=effective_run_id,
@@ -85,8 +89,8 @@ class EvalRunner:
             )
             results.append(rec)
 
-            # Track utility statistics for injected experiences
-            if experiences and rec.final_passed is not None:
+            # Evaluation must never feed held-out scores back into retrieval.
+            if dataset_split == DatasetSplit.EVOLUTION and rec.final_passed is not None:
                 for exp in experiences:
                     await self._store.update_experience_utility(
                         exp.exp_id, passed=bool(rec.final_passed)
