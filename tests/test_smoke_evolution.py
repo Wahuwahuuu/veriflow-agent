@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import sqlite3
 from unittest.mock import AsyncMock
 
 import pytest
 from scripts import smoke_evolution as smoke
 
+from veriflow.llm.budget import BatchBudgetExhausted
 from veriflow.schemas import (
     BenchmarkTask,
     DatasetSplit,
@@ -31,17 +34,18 @@ async def test_preflight_gate_hard_call_cap_and_replay(tmp_path, monkeypatch):
 
     specs = {tid: "Public spec" for tid in smoke.selection()}
 
-    def select(stage):
-        ids = list(specs)[:2] if stage == "preflight" else list(specs)[2:]
-        return [
-            BenchmarkTask(
-                task_id=tid,
-                split=DatasetSplit.EVOLUTION,
-                instruct_prompt=specs[tid],
-                hidden_test="private_marker",
-            )
-            for tid in ids
-        ], specs
+    class Catalog:
+        def select(self, split, ids):
+            assert split == DatasetSplit.EVOLUTION
+            return [
+                BenchmarkTask(task_id=tid, split=split, instruct_prompt=specs[tid], hidden_test="")
+                for tid in ids
+            ]
+
+        def suite_ref(self, task):
+            path = tmp_path / "fixture"
+            path.write_bytes(b"private_marker")
+            return path, hashlib.sha256(b"private_marker").hexdigest()
 
     model = AsyncMock()
     suite_code = "import unittest\nclass T(unittest.TestCase):\n    def test_public(self): self.assertEqual(task_func(), 1)\n"
@@ -82,20 +86,25 @@ async def test_preflight_gate_hard_call_cap_and_replay(tmp_path, monkeypatch):
         )
 
     sandbox.execute.side_effect = execute
-    monkeypatch.setattr(smoke, "load_slice", select)
+    monkeypatch.setattr(smoke, "TaskCatalog", Catalog)
     monkeypatch.setattr(smoke, "OpenAICompatibleLLMClient", client)
     monkeypatch.setattr(smoke, "DockerSandboxPool", lambda settings, **kw: sandbox)
     await smoke.run_stage("preflight")
     assert model.complete.await_count == 12
-    await smoke.run_stage("remaining")
-    assert model.complete.await_count == 50
-    report = json.loads((tmp_path / "remaining.json").read_bytes())
+    report = json.loads((tmp_path / "preflight.json").read_bytes())
     assert all(run["ui_verified"] for run in report["runs"])
-    assert report["cumulative_calls"] == 50
-    assert report["runs"][1]["valid_suites"] == 8
+    assert report["runs"][1]["valid_suites"] == 2
     assert report["runs"][1]["top_level_defs"] == 0
     assert "private_marker" not in str(report)
-    assert any(t["reason"] == "batch_calls" for r in report["runs"] for t in r["tasks"])
     assert all(t["passed"] for r in report["runs"] for t in r["tasks"])
-    await smoke.run_stage("remaining")
-    assert model.complete.await_count == 50
+    for _ in range(2):
+        # Six protected requests remain. A global stop must never score a partial task.
+        with pytest.raises(BatchBudgetExhausted, match="batch_calls"):
+            await smoke.run_stage("remaining")
+        assert model.complete.await_count == 44
+        with sqlite3.connect(tmp_path / "traces.db") as db:
+            assert db.execute(
+                "SELECT count(*) FROM tasks WHERE status='RUNNING' AND final_passed IS NULL"
+            ).fetchone() == (1,)
+            assert db.execute("SELECT count(*) FROM tasks WHERE status='FAILED'").fetchone() == (0,)
+        assert not (tmp_path / "remaining.json").exists()

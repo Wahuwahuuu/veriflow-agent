@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -10,7 +13,13 @@ import pytest
 from openai import APIStatusError
 
 from veriflow.llm import client
-from veriflow.llm.budget import BatchBudget, BudgetExceeded, estimate_cost_usd
+from veriflow.llm.budget import (
+    BatchBudget,
+    BatchBudgetExhausted,
+    estimate_cost_usd,
+    estimated_request_tokens,
+    request_cost_bound,
+)
 from veriflow.schemas import LLMResponse, LLMUsage
 
 
@@ -106,7 +115,7 @@ def response():
 
 
 def test_batch_guard_protects_mandatory_calls_across_processes(tmp_path):
-    path = tmp_path / "budget.json"
+    path = tmp_path / "budget.db"
     settings = dict(max_calls=2, max_usd=0.50, mandatory={"base": 0.002})
     budget = BatchBudget(path, **settings)
     charge = budget.reserve("repair", "qwen-plus", 0.03)
@@ -115,21 +124,73 @@ def test_batch_guard_protects_mandatory_calls_across_processes(tmp_path):
     budget.settle(charge, response())
     resumed = BatchBudget(path, **settings)
     assert resumed.estimated_usd == 0.0001
-    assert "private_content_marker" not in path.read_text()
+    assert b"private_content_marker" not in path.read_bytes()
     with pytest.raises(RuntimeError, match="already billed"):
         resumed.reserve("repair", "qwen-plus", 0.03)
-    with pytest.raises(BudgetExceeded, match="batch_calls"):
+    with pytest.raises(BatchBudgetExhausted, match="batch_calls"):
         resumed.reserve("optional", "qwen-plus", 0.03)
     resumed.settle(resumed.reserve("base", "qwen-plus", 0.002), response())
     assert resumed.estimated_usd == 0.0002 and len(resumed.charges) == 2
 
 
 def test_cost_limit_includes_reservations_and_protected_future_calls(tmp_path):
-    b = BatchBudget(tmp_path / "cost.json", max_calls=50, max_usd=0.50, mandatory={"base": 0.01})
-    with pytest.raises(BudgetExceeded, match="batch_cost"):
+    b = BatchBudget(tmp_path / "cost.db", max_calls=50, max_usd=0.50, mandatory={"base": 0.01})
+    with pytest.raises(BatchBudgetExhausted, match="batch_cost"):
         b.reserve("repair", "qwen-plus", 0.490001)
     b.reserve("repair", "qwen-plus", 0.49)
     b.reserve("base", "qwen-plus", 0.01)
     assert b.estimated_usd == 0.5
-    with pytest.raises(BudgetExceeded, match="batch_cost"):
+    with pytest.raises(BatchBudgetExhausted, match="batch_cost"):
         b.reserve("more", "qwen-plus", 0.0001)
+
+
+@pytest.mark.parametrize(
+    ("bytes_before", "prior", "total"), [(9649, 5677, 10665), (10408, 3718, 8934)]
+)
+def test_m2_repair_estimates_fit_without_relaxing_cost_hold(bytes_before, prior, total):
+    # Historical estimates include 64 framing tokens and two messages.
+    size = bytes_before - 64
+    text = ("abc " * ((size // 4) + 1))[:size]
+    prompts = [{"content": ""}, {"content": text}]
+    assert prior + estimated_request_tokens(prompts, 2048) == total < 16000
+    assert prior + bytes_before + 2048 > 16000
+    assert request_cost_bound("qwen-plus", prompts, 2048) == estimate_cost_usd(
+        "qwen-plus", bytes_before, 2048
+    )
+
+
+@pytest.mark.parametrize("content", ["证据" * 150, "a " * 20000, "A" * 256, "binary\x00content"])
+def test_special_inputs_retain_byte_guard(content):
+    assert estimated_request_tokens([{"content": content}], 345) == 48 + len(content.encode()) + 345
+
+
+def test_round_byte_count_up_once():
+    assert estimated_request_tokens([{"content": "a"}, {"content": "b"}], 1) == 66
+    assert estimated_request_tokens([{"content": "a你 and ascii with whitespace"}], 0) == 48 + 9
+
+
+@pytest.mark.parametrize("by_cost", [False, True])
+def test_concurrent_budget_has_one_winner(tmp_path, by_cost):
+    path = tmp_path / "race.db"
+    params = dict(max_calls=8 if by_cost else 1, max_usd=0.01)
+    callers = [BatchBudget(path, **params) for _ in range(8)]
+    barrier = Barrier(len(callers))
+
+    def race(i):
+        barrier.wait(timeout=10)
+        try:
+            return callers[i].reserve(str(i), "qwen-plus", 0.006)
+        except BatchBudgetExhausted:
+            return None
+
+    with ThreadPoolExecutor(max_workers=len(callers)) as pool:
+        (winner,) = [c for c in pool.map(race, range(len(callers))) if c]
+    assert all(b.estimated_usd == 0.006 for b in callers)
+    callers[0].settle(winner, response())
+    with pytest.raises(RuntimeError, match="already settled"):
+        callers[1].settle(winner, response())
+    assert callers[1].estimated_usd == 0.0001
+    with pytest.raises(ValueError, match="configuration"):
+        BatchBudget(path, max_calls=99, max_usd=1)
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT state,cost_micros FROM charges").fetchall() == [("SETTLED", 100)]

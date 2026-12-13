@@ -6,7 +6,6 @@ import argparse
 import asyncio
 import fcntl
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
@@ -18,8 +17,8 @@ from veriflow.config import Settings
 from veriflow.context.compressor import diagnostic_stats
 from veriflow.context.sanitizer import wrap_untrusted_output
 from veriflow.context.selftest import check_self_test
-from veriflow.eval.dataset import REVISION, _download_parquet
-from veriflow.llm.budget import BatchBudget, estimate_cost_usd, estimated_request_tokens
+from veriflow.eval.catalog import MANIFEST, MANIFEST_SHA256, TaskCatalog, verified_bytes
+from veriflow.llm.budget import BatchBudget, request_cost_bound
 from veriflow.llm.client import OpenAICompatibleLLMClient
 from veriflow.llm.prompts import (
     SELFTEST_MAX_TOKENS,
@@ -30,8 +29,7 @@ from veriflow.runtime import RuntimeContainer, build_runtime
 from veriflow.sandbox.docker_pool import DockerSandboxPool
 from veriflow.schemas import BenchmarkTask, DatasetSplit, FailureCategory, RunMode, StepPhase
 
-MANIFEST = Path("data/bcb_hard_manifest.json")
-DIGEST = "befa8fea23f7351cd1f3f86d0671bd22e37cb7a32fc3755821b01166c60120db"
+DIGEST = MANIFEST_SHA256
 SEED = "veriflow-m2-smoke-v1"
 QUOTAS = {"bs4": 1, "matplotlib": 3, "numpy": 1, "pandas": 1, "requests": 1, "stdlib": 3}
 MODES = (RunMode.ZERO_SHOT, RunMode.HARNESS)
@@ -45,18 +43,14 @@ def require(ok: bool, reason: str) -> None:
 
 
 def selection() -> dict[str, list[str]]:
-    data = MANIFEST.read_bytes()
-    require(hashlib.sha256(data).hexdigest() == DIGEST, "Manifest digest mismatch")
-    manifest = json.loads(data)
-    require(manifest["revision"] == REVISION, "Unexpected data revision")
+    manifest = json.loads(verified_bytes(MANIFEST, DIGEST))
     chosen = {}
     for lib, quota in QUOTAS.items():
         rows = [r for r in manifest["evolution"] if r["primary_lib"] == lib]
         rows.sort(key=lambda r: hashlib.sha256(f"{SEED}:{r['task_id']}".encode()).digest())
         for row in rows[:quota]:
             chosen[row["task_id"]] = row["libs"]
-    blocked = {r["task_id"] for r in manifest["held_out"] + manifest["reserve"]}
-    require(len(chosen) == 10 and not blocked.intersection(chosen), "Invalid split")
+    require(len(chosen) == 10, "Invalid split")
     return chosen
 
 
@@ -64,44 +58,11 @@ def run_id(stage: str, mode: RunMode) -> str:
     return f"m2-v2-{stage}-{mode.value}"
 
 
-def load_slice(stage: str) -> tuple[list[BenchmarkTask], dict[str, str]]:
-    import pyarrow.parquet as pq
-
-    chosen = selection()
-    ids = list(chosen)
-    current = ids[:2] if stage == "preflight" else ids[2:]
-    data = _download_parquet()
-
-    # Only public specifications are needed to reserve the future mandatory calls.
-    def read(columns: list[str], selected: list[str]) -> dict[str, dict[str, str]]:
-        table = pq.read_table(
-            io.BytesIO(data),
-            columns=["task_id", *columns],
-            filters=[("task_id", "in", selected)],
-            use_threads=False,
-        )
-        rows = {r["task_id"]: r for r in table.to_pylist()}
-        require(set(rows) == set(selected) and len(rows) == len(table), "Incomplete dataset slice")
-        return rows
-
-    public = read(["instruct_prompt", "entry_point"], ids)
-    require(
-        all(row["entry_point"] == ENTRY_POINT for row in public.values()), "Entry point mismatch"
-    )
-    suites = read(["test"], current)
-    specs = {tid: public[tid]["instruct_prompt"] for tid in ids}
-    tasks = [
-        BenchmarkTask(
-            task_id=tid,
-            split=DatasetSplit.EVOLUTION,
-            libs=chosen[tid],
-            instruct_prompt=specs[tid],
-            entry_point=public[tid]["entry_point"],
-            hidden_test=suites[tid]["test"],
-        )
-        for tid in current
-    ]
-    return tasks, specs
+def load_slice(stage: str, catalog: TaskCatalog) -> tuple[list[BenchmarkTask], dict[str, str]]:
+    tasks = catalog.select(DatasetSplit.EVOLUTION, list(selection()))
+    require(all(t.entry_point == ENTRY_POINT for t in tasks), "Entry point mismatch")
+    current = tasks[:2] if stage == "preflight" else tasks[2:]
+    return current, {t.task_id: t.instruct_prompt for t in tasks}
 
 
 def mandatory_calls(specs: dict[str, str], settings: Settings) -> dict[str, float]:
@@ -110,14 +71,12 @@ def mandatory_calls(specs: dict[str, str], settings: Settings) -> dict[str, floa
         stage = "preflight" if i < 2 else "remaining"
         for mode in MODES:
             prefix = f"{run_id(stage, mode)}/{tid}/0/"
-            gen = estimated_request_tokens(build_initial_codegen_messages(prompt), 0)
-            estimates[prefix + StepPhase.GENERATE.value] = estimate_cost_usd(
-                settings.openai_model, gen, 2048
+            estimates[prefix + StepPhase.GENERATE.value] = request_cost_bound(
+                settings.openai_model, build_initial_codegen_messages(prompt), 2048
             )
             if mode == RunMode.HARNESS:
-                test = estimated_request_tokens(build_selftest_messages(prompt), 0)
-                estimates[prefix + StepPhase.SELF_TEST.value] = estimate_cost_usd(
-                    settings.openai_model, test, SELFTEST_MAX_TOKENS
+                estimates[prefix + StepPhase.SELF_TEST.value] = request_cost_bound(
+                    settings.openai_model, build_selftest_messages(prompt), SELFTEST_MAX_TOKENS
                 )
     return estimates
 
@@ -240,7 +199,8 @@ async def audit_run(
 
 async def run_stage(stage: str) -> None:
     pilot = OUT / "preflight.json"
-    ledger = OUT / "charges.json"
+    require(not (OUT / "charges.json").exists(), "Historical JSON experiment is read-only")
+    ledger = OUT / "charges.db"
     if stage == "remaining":
         require(pilot.is_file() and ledger.is_file(), "Preflight required")
         prior = json.loads(pilot.read_bytes())
@@ -269,13 +229,16 @@ async def run_stage(stage: str) -> None:
         settings.openai_model == settings.reasoning_model == "qwen-plus",
         "Unexpected model configuration",
     )
-    tasks, specs = load_slice(stage)
+    catalog = TaskCatalog()
+    tasks, specs = load_slice(stage, catalog)
     budget = BatchBudget(
         ledger, max_calls=50, max_usd=0.50, mandatory=mandatory_calls(specs, settings)
     )
     provider = OpenAICompatibleLLMClient(settings, max_retries=1, allow_fallback=False)
     pool = DockerSandboxPool(settings, warm_pool=True)
-    rt = build_runtime(settings, sandbox_override=pool, llm_override=provider, batch_budget=budget)
+    rt = build_runtime(
+        settings, sandbox_override=pool, llm_override=provider, batch_budget=budget, catalog=catalog
+    )
     audits = []
     try:
         await rt.startup()

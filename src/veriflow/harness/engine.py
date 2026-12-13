@@ -18,12 +18,14 @@ from veriflow.context.compressor import (
 from veriflow.context.sanitizer import wrap_untrusted_output
 from veriflow.context.selftest import check_self_test
 from veriflow.eval.blind_verify import EvolutionScore, blind_verify
+from veriflow.eval.catalog import TaskCatalog
 from veriflow.harness.circuit_breaker import HarnessCircuitBreaker, trip
 from veriflow.llm.budget import (
     BatchBudget,
     BudgetExceeded,
     estimate_cost_usd,
     estimated_request_tokens,
+    request_cost_bound,
 )
 from veriflow.llm.prompts import (
     SELFTEST_MAX_TOKENS,
@@ -130,7 +132,9 @@ class HarnessEngine:
         llm: LLMProvider,
         worker_id: str = "inline",
         batch_budget: BatchBudget | None = None,
+        catalog: TaskCatalog | None = None,
     ):
+        self._catalog = catalog
         self._batch = batch_budget
         self._settings = settings
         self._store = store
@@ -236,7 +240,9 @@ class HarnessEngine:
         if blind is not None and blind.idempotency_key != key:
             raise CheckpointConflict("Blind checkpoint does not match the candidate")
         if blind is None:
-            score = await blind_verify(task, record.final_code, self._sandbox)
+            score = await blind_verify(
+                task, record.final_code, self._sandbox, catalog=self._catalog
+            )
             blind = StepTrace(
                 run_id=run_id,
                 task_id=task.task_id,
@@ -280,7 +286,7 @@ class HarnessEngine:
         """One metered model request, shared by all three online phases."""
         record = attempt.record
         estimated = estimated_request_tokens(messages, max_tokens)
-        quote = estimate_cost_usd(model, estimated - max_tokens, max_tokens)
+        quote = request_cost_bound(model, messages, max_tokens)
         used = record.total_prompt_tokens + record.total_completion_tokens
         if used + estimated > self._settings.veriflow_max_tokens_per_task:
             raise BudgetExceeded("token_budget:estimated_request")

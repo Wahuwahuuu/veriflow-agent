@@ -11,8 +11,8 @@ from fastapi.responses import HTMLResponse
 
 from veriflow.api.templates import render_run_detail_html, render_runs_index_html
 from veriflow.config import Settings
-from veriflow.eval.blind_verify import public_trace
-from veriflow.eval.dataset import get_builtin_smoke_tasks
+from veriflow.eval.blind_verify import public_reason, public_run, public_trace
+from veriflow.eval.catalog import check_mode
 from veriflow.observability.logging import trace_id_var
 from veriflow.observability.metrics import render_prometheus_metrics
 from veriflow.runtime import RuntimeContainer, build_runtime
@@ -119,7 +119,9 @@ def create_app(
 
     @app.get("/api/v1/runs", response_model=list[RunRecord])
     async def list_runs(limit: int = 20) -> list[RunRecord]:
-        return await container.store.list_runs(limit=min(max(1, limit), 100))
+        return [
+            public_run(r) for r in await container.store.list_runs(limit=min(max(1, limit), 100))
+        ]
 
     @app.post("/api/v1/runs", response_model=RunRecord, status_code=202)
     async def create_run(
@@ -130,15 +132,15 @@ def create_app(
         if not allowed:
             raise HTTPException(status_code=429, detail="Rate limit exceeded for /api/v1/runs")
 
-        all_tasks = get_builtin_smoke_tasks()
-        if req.task_ids:
-            selected = [t for t in all_tasks if t.task_id in set(req.task_ids)]
-        else:
-            selected = all_tasks[: req.max_tasks]
-        if any(t.split != req.dataset_split for t in selected):
-            raise HTTPException(status_code=400, detail="Dataset split does not match tasks")
-        if not selected:
-            raise HTTPException(status_code=400, detail="No matching benchmark tasks found")
+        try:
+            check_mode(req.dataset_split, req.mode)
+            selected = container.catalog.select(
+                req.dataset_split, req.task_ids, limit=req.max_tasks
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400, detail="Invalid selection or unavailable dataset"
+            ) from exc
 
         run_id = f"run-{uuid.uuid4().hex[:10]}"
         run = RunRecord(
@@ -179,7 +181,14 @@ def create_app(
         if run is None:
             raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
         tasks: list[TaskRecord] = await container.store.list_tasks(run_id)
-        return {"run": run, "tasks": tasks}
+        # Candidate snapshots are available on the public online trace endpoint.
+        return {
+            "run": public_run(run),
+            "tasks": [
+                t.model_copy(update={"final_code": "", "circuit_reason": public_reason(t)})
+                for t in tasks
+            ],
+        }
 
     @app.get("/api/v1/runs/{run_id}/traces", response_model=list[StepTrace])
     async def get_run_traces(run_id: str, task_id: str | None = None) -> list[StepTrace]:
@@ -192,7 +201,9 @@ def create_app(
     @app.get("/ui", response_class=HTMLResponse)
     async def ui_index() -> HTMLResponse:
         runs = await container.store.list_runs(limit=30)
-        html_body = render_runs_index_html(runs, container.settings.safe_public_summary())
+        html_body = render_runs_index_html(
+            [public_run(r) for r in runs], container.settings.safe_public_summary()
+        )
         return HTMLResponse(content=html_body)
 
     @app.get("/ui/runs/{run_id}", response_class=HTMLResponse)

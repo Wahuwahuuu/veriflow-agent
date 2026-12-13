@@ -62,6 +62,8 @@ async def test_online_repair_score_storage_and_distillation(local_settings, spli
             tasks=[task], mode=RunMode.NAIVE_MEMORY, dataset_split=split, run_id="example"
         )
         assert summary.pass_rate == 0 and len(llm.calls) == 3
+        resumed = await rt.eval_runner.execute_one(run_id="example", task=task)
+        assert resumed == summary.tasks[0] and len(llm.calls) == 3
         assert rt.retriever.retrieve.await_count == 1
         stored = (await rt.store.list_experiences())[0]
         assert stored.inject_count == int(split == DatasetSplit.EVOLUTION)

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from veriflow.config import Settings, get_settings
+from veriflow.eval.catalog import TaskCatalog
 from veriflow.eval.runner import EvalRunner
 from veriflow.harness.engine import HarnessEngine
 from veriflow.llm.budget import BatchBudget
@@ -31,6 +32,7 @@ from veriflow.store.sqlite_store import SQLiteStateStore
 @dataclass
 class RuntimeContainer:
     settings: Settings
+    catalog: TaskCatalog
     store: StateStore
     queue: TaskQueue
     sandbox: SandboxBackend
@@ -69,7 +71,9 @@ def build_runtime(
     queue_override: TaskQueue | None = None,
     worker_id: str = "api-inline",
     batch_budget: BatchBudget | None = None,
+    catalog: TaskCatalog | None = None,
 ) -> RuntimeContainer:
+    catalog = catalog or TaskCatalog()
     cfg = settings or get_settings()
     configure_logging(cfg.veriflow_log_level, secrets=cfg.secret_values_for_redaction())
 
@@ -103,11 +107,11 @@ def build_runtime(
         llm = OpenAICompatibleLLMClient(cfg)
 
     embedding: EmbeddingProvider | None = None
-    if cfg.resolve_openai_api_key() is not None:
+    if batch_budget is None and cfg.resolve_openai_api_key() is not None:
         embedding = OpenAIEmbeddingClient(cfg)
 
     reranker: RerankProvider | None = None
-    if cfg.resolve_rerank_api_key() is not None and cfg.rerank_url:
+    if batch_budget is None and cfg.resolve_rerank_api_key() is not None and cfg.rerank_url:
         reranker = HttpRerankClient(cfg)
 
     retriever = HybridExperienceRetriever(store=store, embedding=embedding, reranker=reranker)
@@ -119,17 +123,19 @@ def build_runtime(
             llm=llm,
             worker_id=worker_id,
             batch_budget=batch_budget,
+            catalog=catalog,
         )
         if llm is not None
         else None
     )
     eval_runner = (
-        EvalRunner(settings=cfg, store=store, harness=harness, retriever=retriever)
+        EvalRunner(settings=cfg, store=store, harness=harness, retriever=retriever, catalog=catalog)
         if harness is not None
         else None
     )
     return RuntimeContainer(
         settings=cfg,
+        catalog=catalog,
         store=store,
         queue=queue,
         sandbox=sandbox,
