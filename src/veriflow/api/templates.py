@@ -60,7 +60,9 @@ def render_runs_index_html(runs: list[RunRecord], health: dict[str, object]) -> 
             f"<td>${html.escape(str(cost))}</td>"
             f"</tr>"
         )
-    table_body = "\n".join(rows) or '<tr><td colspan="9" class="meta">No runs recorded yet.</td></tr>'
+    table_body = (
+        "\n".join(rows) or '<tr><td colspan="9" class="meta">No runs recorded yet.</td></tr>'
+    )
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>VeriFlow Trace Viewer</title>
 <style>{_BASE_CSS}</style></head>
@@ -84,9 +86,7 @@ def render_runs_index_html(runs: list[RunRecord], health: dict[str, object]) -> 
 </div></body></html>"""
 
 
-def render_run_detail_html(
-    run: RunRecord, tasks: list[TaskRecord], traces: list[StepTrace]
-) -> str:
+def render_run_detail_html(run: RunRecord, tasks: list[TaskRecord], traces: list[StepTrace]) -> str:
     traces_by_task: dict[str, list[StepTrace]] = {}
     for tr in traces:
         traces_by_task.setdefault(tr.task_id, []).append(tr)
@@ -101,9 +101,7 @@ def render_run_detail_html(
                 if s.raw_stderr_chars > 0
                 else 0.0
             )
-            diff_html = (
-                f"<pre>{html.escape(s.code_diff)}</pre>" if s.code_diff else ""
-            )
+            diff_html = f"<pre>{html.escape(s.code_diff)}</pre>" if s.code_diff else ""
             err_html = (
                 f'<div class="meta">Traceback compressed: {s.raw_stderr_chars} -> '
                 f"{s.compact_stderr_chars} chars ({saved_pct}% saved) | "
@@ -115,7 +113,7 @@ def render_run_detail_html(
             step_blocks.append(
                 f'<div style="border-top:1px solid #334155; padding-top:10px; margin-top:10px;">'
                 f"<strong>Step {s.step_idx} — {html.escape(s.phase.value)}</strong> "
-                f'{_status_badge("PASS" if s.passed else s.error_category.value)} '
+                f"{_status_badge('PASS' if s.passed else s.error_category.value)} "
                 f'<span class="meta">llm={s.llm_ms}ms ttft={s.ttft_ms}ms '
                 f"sandbox={s.sandbox_ms}ms tokens={s.prompt_tokens}+{s.completion_tokens} "
                 f"idem={html.escape(s.idempotency_key[:12])}</span>"
@@ -127,8 +125,8 @@ def render_run_detail_html(
             f'<div class="meta">Passed: {t.final_passed} | Failure: {html.escape(t.failure_category.value)} | '
             f"Tokens: {t.total_prompt_tokens + t.total_completion_tokens} | "
             f"Cost: ${t.total_cost_usd:.5f} | Latency: {t.total_latency_ms}ms"
-            f'{(" | Breaker: " + html.escape(t.circuit_reason)) if t.circuit_reason else ""}</div>'
-            f'{"".join(step_blocks)}'
+            f"{(' | Breaker: ' + html.escape(t.circuit_reason)) if t.circuit_reason else ''}</div>"
+            f"{''.join(step_blocks)}"
             f"</div>"
         )
 

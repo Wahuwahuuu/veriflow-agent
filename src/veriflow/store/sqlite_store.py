@@ -181,9 +181,7 @@ class SQLiteStateStore:
         )
         await conn.commit()
 
-    async def update_run(
-        self, run_id: str, *, status: str, metrics_json: dict[str, Any]
-    ) -> None:
+    async def update_run(self, run_id: str, *, status: str, metrics_json: dict[str, Any]) -> None:
         conn = self._require_conn()
         await conn.execute(
             "UPDATE runs SET status = ?, metrics_json = ?, updated_at = ? WHERE run_id = ?",
@@ -213,9 +211,7 @@ class SQLiteStateStore:
 
     async def list_runs(self, limit: int = 20) -> list[RunRecord]:
         conn = self._require_conn()
-        cur = await conn.execute(
-            "SELECT * FROM runs ORDER BY created_at DESC LIMIT ?", (limit,)
-        )
+        cur = await conn.execute("SELECT * FROM runs ORDER BY created_at DESC LIMIT ?", (limit,))
         rows = await cur.fetchall()
         return [self._row_to_run(r) for r in rows]
 

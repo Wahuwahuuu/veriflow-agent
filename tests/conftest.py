@@ -26,8 +26,14 @@ class ScriptedLLMProvider:
         max_tokens: int = 2048,
         enable_thinking: bool = False,
     ) -> LLMResponse:
-        self.calls.append({"messages": messages, "model": model, "enable_thinking": enable_thinking})
-        text = self._replies.pop(0) if self._replies else "```python\ndef task_func():\n    return None\n```"
+        self.calls.append(
+            {"messages": messages, "model": model, "enable_thinking": enable_thinking}
+        )
+        text = (
+            self._replies.pop(0)
+            if self._replies
+            else "```python\ndef task_func():\n    return None\n```"
+        )
         return LLMResponse(
             content=text,
             model=model or "fake-qwen-plus",

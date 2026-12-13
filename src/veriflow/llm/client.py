@@ -163,9 +163,7 @@ class OpenAICompatibleLLMClient:
         total_tokens = prompt_tokens + completion_tokens
         cost = estimate_cost_usd(model, prompt_tokens, completion_tokens)
 
-        LLM_REQUESTS_TOTAL.labels(
-            model=model, status="ok", fallback=str(used_fallback)
-        ).inc()
+        LLM_REQUESTS_TOTAL.labels(model=model, status="ok", fallback=str(used_fallback)).inc()
         LLM_TTFT_SECONDS.labels(model=model).observe(ttft_ms / 1000.0)
         LLM_TOKENS_TOTAL.labels(model=model, kind="prompt").inc(prompt_tokens)
         LLM_TOKENS_TOTAL.labels(model=model, kind="completion").inc(completion_tokens)

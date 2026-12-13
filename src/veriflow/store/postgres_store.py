@@ -87,9 +87,7 @@ class PostgresStateStore:
             )
             await conn.commit()
 
-    async def update_run(
-        self, run_id: str, *, status: str, metrics_json: dict[str, Any]
-    ) -> None:
+    async def update_run(self, run_id: str, *, status: str, metrics_json: dict[str, Any]) -> None:
         async with self._require_pool().connection() as conn:
             await conn.execute(
                 """

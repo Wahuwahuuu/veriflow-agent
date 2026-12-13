@@ -32,9 +32,7 @@ async def run_worker_loop(
         with contextlib.suppress(NotImplementedError):
             loop.add_signal_handler(sig, stop_event.set)
 
-    task_catalog: dict[str, BenchmarkTask] = {
-        t.task_id: t for t in get_builtin_smoke_tasks()
-    }
+    task_catalog: dict[str, BenchmarkTask] = {t.task_id: t for t in get_builtin_smoke_tasks()}
     processed = 0
 
     logger.info("Worker started", extra={"extra_fields": {"worker_id": worker_id}})

@@ -42,7 +42,11 @@ class _OfflineCanonicalLLM:
                 "        self.assertTrue(callable(task_func))\n"
                 "```"
             )
-            return LLMResponse(content=code, model=model or "offline-stub", usage=LLMUsage(prompt_tokens=20, completion_tokens=30, total_tokens=50))
+            return LLMResponse(
+                content=code,
+                model=model or "offline-stub",
+                usage=LLMUsage(prompt_tokens=20, completion_tokens=30, total_tokens=50),
+            )
         for prompt_key, sol in self._solutions.items():
             if prompt_key in user_text:
                 return LLMResponse(
@@ -50,7 +54,10 @@ class _OfflineCanonicalLLM:
                     model=model or "offline-stub",
                     usage=LLMUsage(prompt_tokens=40, completion_tokens=60, total_tokens=100),
                 )
-        return LLMResponse(content="```python\ndef task_func(*a, **kw):\n    return None\n```", model="offline-stub")
+        return LLMResponse(
+            content="```python\ndef task_func(*a, **kw):\n    return None\n```",
+            model="offline-stub",
+        )
 
 
 @app.command()

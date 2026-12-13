@@ -102,9 +102,7 @@ def build_runtime(
 
     retriever = HybridExperienceRetriever(store=store, embedding=embedding, reranker=reranker)
     harness = (
-        HarnessEngine(
-            settings=cfg, store=store, sandbox=sandbox, llm=llm, worker_id=worker_id
-        )
+        HarnessEngine(settings=cfg, store=store, sandbox=sandbox, llm=llm, worker_id=worker_id)
         if llm is not None
         else None
     )
