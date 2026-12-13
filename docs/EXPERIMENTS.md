@@ -574,3 +574,146 @@ All 590 requests were settled. The combined allowance left 30 requests and USD 1
 | `make test-rsi` | 176 passed |
 
 These test sets overlap. The suites include synthetic injection, empty-selection replay, historical baseline validation, positive-tie and zero-baseline boundaries, idempotent settlement, ledger carry-over and read-only four-arm tests. The v1 evidence checksums and logical fingerprint of its eight PostgreSQL tables matched the pre-run snapshot. The two experiment roots are `outputs/m5/m5a-v1/` and `outputs/m5/m5a-v2/`. The corresponding schemas are `vf_m5a_v1` and `vf_m5a_v2`. The independent verification scripts and full sanitized terminal record are under `outputs/m5/review-v2/`. The project public tables stayed empty and the managed sandbox count returned to zero.
+
+# M5-B | The rejected bank and production v0 agreed on all 49 blind outcomes
+
+**Zero-shot passed 12/49. Production v0, Naive Memory and the rejected shadow bank each passed 11/49.** Against production, the shadow arm added no passes and lost none. It cost an estimated USD 0.011983 more (+11.92%) and used 114,329 more tokens across services. Production remains at `v0`. The rejected candidate remains ineligible for promotion.
+
+## One sealed cohort, four complete workflows
+
+| Arm | Passed | Pass@1 | Calls incl. retrieval | All tokens | Est. USD | Solver P95 (ms) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Zero-shot | 12/49 | 24.49% | 49 | 33,646 | 0.028153 | 16163.77 |
+| Harness v0 | 11/49 | 22.45% | 145 | 146,893 | 0.100523 | 64227.22 |
+| Naive | 11/49 | 22.45% | 140 | 148,218 | 0.098702 | 51230.20 |
+| Shadow | 11/49 | 22.45% | 199 | 261,222 | 0.112506 | 59595.99 |
+
+Each arm produced one final candidate per task. Pass@1 counts the final blind result after the allowed online work. Each workflow generated its own initial candidate. No workflow used a blind result to select or repair an answer. All tokens and costs include the shadow arm's embedding and reranking requests. Solver P95 is the 47th of 49 ordered elapsed times from task start through scoring, in milliseconds. It excludes scheduling delays and the separately measured retrieval stage. The single process ran for 36 min 21 s from 15:20:36 to 15:56:57 UTC on 2026-12-13.
+
+| Run ID | Treatment | Experience source |
+| --- | --- | --- |
+| `m5b-zero` | Zero-shot | No self-test or memory |
+| `m5b-production` | Harness / Production Gated RSI = v0 | Self-test and repair with no memory after rejection |
+| `m5b-naive` | Naive Memory | 33 raw EVOLUTION observations in `naive-v1`, ranked by library and lexical overlap without distillation or a quality gate |
+| `m5b-shadow` | Shadow Counterfactual: Gate-Rejected m5a-v2 | 22 frozen rules, exposed only as `SHADOW_REJECTED_NOT_PROMOTED` |
+
+Both memory arms applied the same safety checks and 1,200-byte low-trust context limit. Agent-authored self-tests used only the public specification. The shadow path used read-only PostgreSQL transactions with rejection checks. The normal production lookup continued to deny the rejected version.
+
+## Paired outcomes and the gate decision
+
+A gain means the destination arm passed where the starting arm failed. A regression reverses that outcome.
+
+| From | To | Gains | Regressions | Net | Both pass | Both fail |
+| --- | --- | --- | --- | --- | --- | --- |
+| Zero-shot | Harness v0 | 0 | 1 | -1 | 11 | 37 |
+| Zero-shot | Naive | 0 | 1 | -1 | 11 | 37 |
+| Zero-shot | Shadow | 0 | 1 | -1 | 11 | 37 |
+| Harness v0 | Naive | 1 | 1 | 0 | 10 | 37 |
+| Harness v0 | Shadow | 0 | 0 | 0 | 11 | 38 |
+| Naive | Shadow | 1 | 1 | 0 | 10 | 37 |
+
+All 11 tasks passed by production also passed in Zero-shot. Naive Memory and production tied on the total but exchanged one pass in each direction. Production and shadow agreed on 11 passes and 38 failures.
+
+| Shadow exposure | Pairs | Production passes | Shadow passes | Gains | Regressions |
+| --- | --- | --- | --- | --- | --- |
+| At least one rule | 23 | 6 | 6 | 0 | 0 |
+| Empty selection | 26 | 5 | 5 | 0 | 0 |
+
+The EVOLUTION gate required positive net gain with zero regressions in each round and at least one repeated gain. Audit `gate-839c24e800f34fc70337` rejected the candidate for `nonpositive_gain,no_repeated_gain`. The blind comparison supports withholding promotion because it found no incremental passes, even among the 23 exposed pairs. There is no evidence here of a regression prevented by the gate. With one rejected bank and one blind run we cannot estimate the gate's general classification accuracy or prove equivalence. Temperature zero permits sampling variation, and exposure depends on retrieval. These comparisons describe complete workflows. They cannot isolate a causal effect of memory or repair. No blind result changes the recorded decision.
+
+## Retrieval coverage and overhead
+
+The shadow arm embedded 49 queries in five batches with `text-embedding-v4`. PostgreSQL considered up to 12 full-text matches and the best 12 exact cosine matches in 1,024 dimensions. The initial score weights were 35% FTS, 35% vector, 20% library Jaccard and 10% utility. The top 12 candidates per query went to `qwen3-rerank`. Final ordering used 70% rerank and 30% initial score with stable `exp_id` ties. The library domain check included the special ZIP requirement. The minimum rerank score was 0.35.
+
+Across 588 scored pairs, 228 failed the domain check and another 306 fell below the score floor. Of the 54 eligible pairs, 48 survived the three-rule cap. Those assignments used 15 distinct rules. The counts for zero, one, two and three rules were 26, 6, 9 and 8 tasks respectively. Naive Memory supplied three observations on all 49 tasks, using 32 distinct observations in 147 assignments. These counts describe selected prompt context. Neither arm wrote utility or injection events to the experience database.
+
+| Retrieval operation | Measurements | Total ms | P95 ms |
+| --- | --- | --- | --- |
+| Naive selection | 49 | 277.58 | 7.24 |
+| Embedding batches | 5 | 1934.50 | 460.17 |
+| Shadow selection excluding embedding | 49 | 14660.60 | 337.38 |
+| Of which PG recall and checks | 49 | 821.35 | 19.55 |
+| Of which reranker request | 49 | 12493.20 | 293.53 |
+
+Shadow selection includes the two component rows and local work. Adding the separate embedding batches gives 16,595.10 ms of total shadow retrieval work, with 112,046 input tokens and USD 0.011068 estimated cost. The PG component includes the frozen bank checks. Timings are complete for all requests. Component percentiles cannot be added to estimate an end-to-end P95.
+
+## Repair, circuit breaking and diagnosis
+
+| Arm | Chat in | Chat out | Chat calls | Chat USD | Self-tests | Repairs | Circuits |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Zero-shot | 15,280 | 18,366 | 49 | 0.028153 | 0 | 0 | 0 |
+| Harness v0 | 94,688 | 52,205 | 145 | 0.100523 | 96 | 47 | 16 |
+| Naive | 98,950 | 49,268 | 140 | 0.098702 | 91 | 42 | 12 |
+| Shadow | 96,967 | 52,209 | 145 | 0.101438 | 96 | 47 | 15 |
+
+All 43 circuit stops were for repeated error signatures. Counts of self-tests refer to actual sandbox executions and exclude generation of the test suite. There were 147 self-test generation calls, 283 test executions and 136 repair calls. The following terminal categories come from score summaries.
+
+| Arm | Assertion | Type or value | Runtime | Syntax | Last self-test passed | Of those, blind failures | Blind passes after last self-test failed |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Zero-shot | 24 | 11 | 2 | 0 | N/A | N/A | N/A |
+| Harness v0 | 22 | 13 | 3 | 0 | 31 | 23 | 3 |
+| Naive | 19 | 15 | 3 | 1 | 35 | 26 | 2 |
+| Shadow | 21 | 13 | 4 | 0 | 32 | 25 | 4 |
+
+For production, 23 of 31 passing final self-tests still ended in a blind failure. Three of the 11 blind passes followed a failing self-test. The last online check was an imperfect proxy in both directions. No private assertion or example was inspected to explain a discrepancy.
+
+### Character-weighted compression
+
+| Subset | Arm | Events | Raw | Compact | Wrapped | Compact saved | Wrapped saved | Flags |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| All failed | Harness v0 | 65 | 84,335 | 23,589 | 27,271 | 72.03% | 67.66% | 1 |
+| All failed | Naive | 56 | 72,908 | 18,183 | 21,494 | 75.06% | 70.52% | 3 |
+| All failed | Shadow | 64 | 110,132 | 22,583 | 26,222 | 79.49% | 76.19% | 1 |
+| All failed | Total | 185 | 267,375 | 64,355 | 74,987 | 75.93% | 71.95% | 5 |
+| Sent to repair | Harness v0 | 47 | 61,681 | 16,960 | 19,642 | 72.50% | 68.16% | 1 |
+| Sent to repair | Naive | 42 | 57,310 | 13,966 | 16,432 | 75.63% | 71.33% | 2 |
+| Sent to repair | Shadow | 47 | 77,228 | 16,508 | 19,200 | 78.62% | 75.14% | 1 |
+| Sent to repair | Total | 136 | 196,219 | 47,434 | 55,274 | 75.83% | 71.83% | 4 |
+
+Savings use one minus the ratio of summed output characters to summed raw characters. Wrapped sizes include the safety boundary. The repair subset is contained in all failed self-tests. Zero-shot has no denominator and its savings are N/A. Flags record sanitizer detections on public self-test diagnostics. They do not establish that an injection succeeded. These character ratios cannot be interpreted as billed token savings.
+
+## Requests, usage and spending
+
+| Model | Requests | Input tokens | Output tokens | Total tokens | Est. USD |
+| --- | --- | --- | --- | --- | --- |
+| qwen-plus | 479 | 305,885 | 172,048 | 477,933 | 0.328816 |
+| text-embedding-v4 | 5 | 6,927 | 0 | 6,927 | 0.000554 |
+| qwen3-rerank | 49 | 105,119 | 0 | 105,119 | 0.010514 |
+| Total | 533 | 417,931 | 172,048 | 589,979 | 0.339884 |
+
+The zero-request preflight protected 397 mandatory calls with a USD 1.186894 reservation estimate. Up to 441 optional repairs put the planned maximum at 838 calls. The ledger enforced 882 calls and USD 2.60 for the batch. All 533 requests settled using provider usage. The remaining allowance was 349 calls and USD 2.260116. At the frozen planning rates, 1,000 chat input/output tokens cost USD 0.0004/0.0012. The embedding and rerank input rates were USD 0.00008 and USD 0.0001 per 1,000 tokens. Costs are estimates rounded per request to six decimals. Actual invoice amounts may differ. There were zero fallback, Thinking, judge or distillation calls.
+
+## Pre-registration and verification
+
+The [M5-A commit](https://github.com/Wahuwahuuu/veriflow-agent/commit/01831a7bfa8b7d1155b2a5f09d58fd6a2b429158) passed [VeriFlow CI #6](https://github.com/Wahuwahuuu/veriflow-agent/actions/runs/49124651794) on the first attempt before registration. That commit anchors the accepted production code. The separate runtime digest binds the additional M5-B driver and runtime sources used in this experiment. The pre-registration was written before the HELD_OUT projection existed.
+
+| Frozen input or receipt | Identifier or SHA-256 |
+| --- | --- |
+| M5-A Git commit | `01831a7bfa8b7d1155b2a5f09d58fd6a2b429158` |
+| Runtime bundle | `8a9e9b84852ef572eac6eacf0886e158dcf0a9d14a2be2b72965ff56fd72a69b` |
+| Manifest | `befa8fea23f7351cd1f3f86d0671bd22e37cb7a32fc3755821b01166c60120db` |
+| Dataset revision | `298d2cc7b96612e15e47313c3603ee124cee0c1f` |
+| Source Parquet | `4249a9c44eeac49d7fca73aa97c5ecf1f3561b99596399646b376bc127e3a34e` |
+| Sandbox image | `sha256:87f2025be594738b5d82c25fdfaac5260f8121c25882c3cbcd21d2e29137a234` |
+| Model settings | `9b3df13c93b3a433f7c74f741cdef47d218638d7b34fd7bc93230468528e81f2` |
+| Prompt module | `883c54ab717686c5bb48556e2f144eb8ad54271d5c82753693a089ce8b2332a7` |
+| Rejection receipt | `adcbeced3152f1ee38738971d1308d6aaaa9c348ab0c73cfffebe93dbcf06d8c` |
+| Naive bank | `a62a238b0e5a45edda74932be5b8cd0fc17d9e5311788a5e602e509e2040e2a6` |
+| Rejected bank | `036b25ad92b9a85a8f4b20ea5e6a6222bf97d9d0b557e5a3c3b221b269f0915a` |
+| Canonical registration | `f301e41d05d391daff3e0cb0d85f7d70d91d0538b370ac34d7ea2e717e063076` |
+| Bound policy including projection and budget | `9a2d75483d3cd1768d6411d242621c89c7fc447ef52ce67121ca7ef95c32f78a` |
+| Final aggregate file | `ef99079f663678bb7034635ced770e1d4b41696a390b9dea12222c1b254a2698` |
+
+All four arms used `qwen-plus`, temperature 0, Thinking off, no fallback, zero SDK retries and one application attempt. Online generation was limited to 2,048 output tokens per request. Each task had up to four steps, 16,000 tokens and USD 0.10. The scheduler rotated the first arm at each manifest position with two concurrent solves across the entire cohort. The sandbox used a four-container warm pool with one CPU, 512 MiB, 64 PIDs and a 15-second timeout per execution.
+
+The first official data download timed out before any shard or model request. A runtime-only alternate endpoint delivered the pinned bytes. The projected set had 49 unique tasks and zero overlap with EVOLUTION, reserve or memory sources. It excluded reference solutions. Official test payloads were decoded only at scoring. No task text, candidate, test, assertion or intermediate score was displayed during the run. The run log contained one start, 196 contiguous completion records and one successful close. No restart was needed.
+
+| Verification | Result |
+| --- | --- |
+| Offline `make check` | 340 passed, 20 environment-dependent skips |
+| Full `make check` with Docker, PostgreSQL and Redis | 390 passed |
+| `make test-infra` | 40 passed |
+| `make test-chaos` | 7 passed |
+| `make test-rsi` | 183 passed |
+
+These suites overlap. Tests used synthetic blind fixtures. The sealed experiment lived under `outputs/m5/m5b-blind/`, separate from the API, UI and shared tables. On successful release the same transaction stored the aggregate and cleared candidate code, diffs, error text, signatures and circuit details from the private checkpoint database. All 196 blind checkpoints passed the score-only check. Independent read-only verification reconciled every model call, six pair tables, 98 selection snapshots and 588 ranking records. Both M5-A database fingerprints were unchanged. The final count of managed sandbox containers, including exited containers, was zero. Review logs and checksums are under `outputs/m5/review-b/`.
