@@ -6,29 +6,40 @@ UV ?= uv
 TRIALS ?= 20
 
 help:
-	@echo '  make test-rsi       Run synthetic RSI and live PostgreSQL retrieval tests'
-	@echo '  make test-infra     Require live PostgreSQL + Redis and middleware contract tests'
-	@echo '  make test-chaos     Run seven worker fault scenarios with real Docker and no model credentials'
-	@echo '  make bench-pg       Benchmark a disposable 100k-row PostgreSQL schema'
-	@echo '  make m3-verify      Start Compose services and run all middleware gates'
-	@echo '  make sync-eval      Install locked development and evaluation dependencies'
-	@echo '  make test-docker    Require the live Docker integration suite'
-	@echo '  make build-manifest Verify reference solutions and build the public manifest'
-	@echo '  make bench-docker   Measure cold, burst and ready latency (TRIALS=20)'
-	@echo "VeriFlow Agent — Standard Engineering Commands"
-	@echo "  make sync           Install/sync dependencies with uv (Python 3.12)"
-	@echo "  make lint           Run ruff linter and format check"
-	@echo "  make typecheck      Run mypy static type checker"
-	@echo "  make test           Run pytest unit & integration tests"
-	@echo "  make check          Run lint + typecheck + test"
-	@echo "  make check-api      Verify migrated LLM / Embedding / Rerank APIs (no secrets printed)"
-	@echo "  make smoke          Run offline or live mini end-to-end harness smoke run"
-	@echo "  make serve          Start FastAPI API + /metrics + /ui Trace Viewer on :8000"
-	@echo "  make worker         Start standalone async task worker"
-	@echo "  make infra-up       Start PostgreSQL (pgvector) + Redis via docker compose"
-	@echo "  make infra-down     Stop local docker compose infrastructure"
-	@echo "  make sandbox-build  Build hardened Python 3.11 Docker sandbox image"
-	@echo "  make bench          Run performance benchmarks (sandbox pool + slow SQL index)"
+	@echo 'VeriFlow Agent — Engineering commands'
+	@echo ''
+	@echo 'Setup and checks'
+	@echo '  make sync            Install Python 3.12 development dependencies with uv'
+	@echo '  make sync-eval       Install locked development and dataset dependencies'
+	@echo '  make check           Run lint, formatting checks, mypy and pytest'
+	@echo '  make lint            Run Ruff checks and verify formatting'
+	@echo '  make typecheck       Run mypy on src'
+	@echo '  make test            Run pytest with available integrations'
+	@echo ''
+	@echo 'Infrastructure and verification'
+	@echo '  make infra-up        Start PostgreSQL with pgvector and Redis on loopback'
+	@echo '  make infra-down      Stop the Compose services'
+	@echo '  make sandbox-build   Build the single-use Python 3.11 sandbox image'
+	@echo '  make test-docker     Require the live Docker integration suite'
+	@echo '  make test-infra      Check PostgreSQL and Redis contracts'
+	@echo '  make test-chaos      Run seven worker recovery scenarios with a local model fixture'
+	@echo '  make test-rsi        Run synthetic memory tests and PostgreSQL retrieval checks'
+	@echo '  make m3-verify       Start services and run checks, recovery tests and the SQL benchmark'
+	@echo ''
+	@echo 'Data and benchmarks'
+	@echo '  make build-manifest  Verify references in Docker and write the metadata manifest'
+	@echo '  make bench-docker    Time cold, steady and burst requests (TRIALS=20 per group)'
+	@echo '  make bench-pg        Measure a composite index on 100,000 isolated PostgreSQL rows'
+	@echo '  make bench           Run the SQLite query benchmark'
+	@echo ''
+	@echo 'Service and provider commands'
+	@echo '  make serve           Serve FastAPI, /ui and /metrics on 127.0.0.1:8000'
+	@echo '  make worker          Run a standalone worker with a configured model provider'
+	@echo '  make check-api       Probe live model, embedding and rerank providers (may incur charges)'
+	@echo '  make smoke           Run the live model smoke test (may incur charges)'
+	@echo ''
+	@echo 'Offline example with built-in tasks'
+	@echo '  uv run --no-sync veriflow smoke --offline'
 
 sync:
 	$(UV) sync --python 3.12 --extra dev
