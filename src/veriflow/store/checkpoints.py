@@ -10,7 +10,7 @@ from typing import Any
 
 from veriflow.eval.summary import build_summary
 from veriflow.protocols import CheckpointConflict, LeaseLost
-from veriflow.schemas import RunRecord, StepTrace, TaskRecord, TaskStatus, utc_now
+from veriflow.schemas import RunRecord, StepPhase, StepTrace, TaskRecord, TaskStatus, utc_now
 
 _TERMINAL = (TaskStatus.SUCCEEDED, TaskStatus.FAILED)
 _TASK = "SELECT * FROM tasks WHERE run_id=? AND task_id=?"
@@ -169,6 +169,17 @@ class CheckpointTransactions(ABC):
                 if trace is not None:
                     raise CheckpointConflict("Cannot append to a finished task")
                 return current
+            if trace is not None and trace.phase in (StepPhase.GENERATE, StepPhase.REPAIR):
+                snapshot = await tx.one(
+                    "SELECT rules_json FROM retrieval_snapshots WHERE run_id=? AND task_id=?", *ids
+                )
+                if snapshot:
+                    for item in json.loads(snapshot["rules_json"]):
+                        await tx.execute(
+                            "INSERT INTO experience_injections(run_id,task_id,exp_id) VALUES(?,?,?) ON CONFLICT DO NOTHING",
+                            *ids,
+                            item["exp_id"],
+                        )
             if task.current_step < current.current_step:
                 raise CheckpointConflict("Cannot roll back a checkpoint")
             values = task.model_dump(

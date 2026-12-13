@@ -52,16 +52,38 @@ def check_mode(split: DatasetSplit, mode: RunMode) -> None:
         raise ValueError("Unavailable evaluation mode or split")
 
 
+def evolution_rows() -> list[dict[str, Any]]:
+    """Read just the authenticated EVOLUTION prefix of the frozen M4 manifest."""
+    if MANIFEST.is_symlink() or not MANIFEST.is_file():
+        raise ValueError("Unsafe manifest")
+    with MANIFEST.open("rb", buffering=0) as source:
+        prefix = source.read(8247)
+    if (
+        hashlib.sha256(prefix).hexdigest()
+        != "ceeb6d189481ebfca3cfb74d1b878f68a96db9ee13ad321db855eaabc90e5e54"
+    ):
+        raise ValueError("M4 evolution prefix changed")
+    data = json.loads(prefix[:-2] + b"}")
+    rows: list[dict[str, Any]] = data["evolution"]
+    if len(rows) != SIZE or len({r["task_id"] for r in rows}) != SIZE:
+        raise ValueError("Invalid EVOLUTION prefix")
+    return rows
+
+
 class TaskCatalog:
     """Neither API nor worker needs PyArrow, internet access or a decoded test suite."""
 
-    def __init__(self, shard: Path = SHARD) -> None:
+    def __init__(self, shard: Path = SHARD, *, cycle: bool = False) -> None:
+        self.cycle = cycle
+        self.verified_suites = 0
         self._shard = shard
         self._public: dict[str, BenchmarkTask] = {}
         self._digests: dict[str, str] = {}
 
     def _load(self) -> None:
-        allowed = evolution_ids()
+        allowed = (
+            {r["task_id"]: r["libs"] for r in evolution_rows()} if self.cycle else evolution_ids()
+        )
         rows: dict[str, Any] = json.loads(verified_bytes(self._shard / "public.json", SHARD_SHA256))
         if set(rows) != set(allowed):
             raise ValueError("Evolution projection differs from manifest")
@@ -99,4 +121,5 @@ class TaskCatalog:
         if task.split != DatasetSplit.EVOLUTION or self._public.get(task.task_id) != task:
             raise ValueError("Unverified blind task")
         digest = self._digests[task.task_id]
+        self.verified_suites += 1
         return self._shard / "private" / digest, digest

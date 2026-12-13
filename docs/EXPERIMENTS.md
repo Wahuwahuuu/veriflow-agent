@@ -188,3 +188,389 @@ VERIFLOW_ENV_FILE=/dev/null bash scripts/with_env.sh uv run --no-sync python scr
 ```
 
 The ignored directory `outputs/m4/m4-evolution-v1/` contains `config.json`, `preflight.json`, `traces.db`, `budget.db`, `report.json` and `report.md`. The two SQLite files separate experiment checkpoints from accounting. The default API database and shared PostgreSQL tables do not contain this experiment. The blind score projection drops all private diagnostics, signatures, code and idempotency hashes. The trace API retains public candidate and self-test code. Treat the raw experiment directory as local material. The offline EVOLUTION exception class permitted by the storage contract is excluded from the UI, API, exports and manual review.
+
+# M5-A | EVOLUTION calibration and gate admission
+
+**All six candidate rules were retired after 33 tasks.** The Harness with candidate memory passed 4 of 33 calibration tasks (12.12%). No candidate remained for the two-round comparison. The experiment stopped before any of the 64 planned anchor executions. No version was promoted. Total measured use was 198 requests and 160,624 tokens, at an estimated USD 0.107014.
+
+## Frozen inputs and scope
+
+Only the M4 EVOLUTION projection was eligible. The source run was `m4-evolution-v1-harness`. The current experiment used its approved report and read-only traces. Only public steps, final status, category and an allowlisted exception type could become evidence. The judge never received a private test, blind diagnostic message or candidate code snapshot.
+
+Within each M4 stratum, sort by SHA-256 of `veriflow-m5-anchor-v1|<task_id>` and select the first quota as anchors. Process selected IDs in the original manifest order. Historical outcome pairs for the anchors were used only for stratification. No anchor supplied a rule or a utility update.
+
+| Last public check | Final score | Population | Sources | Anchors |
+| --- | --- | --- | --- | --- |
+| Pass | Pass | 9 | 6 | 3 |
+| Fail | Pass | 2 | 1 | 1 |
+| Pass | Fail | 24 | 16 | 8 |
+| Fail | Fail | 14 | 10 | 4 |
+| Total | | 49 | 33 | 16 |
+
+- Source and anchor overlap was zero. The tables below retain the original order and use the numeric suffix of each EVOLUTION ID.
+- The experiment read only the authenticated EVOLUTION prefix of the manifest and the approved EVOLUTION cache. An early offline test of the older M2 selector parsed the complete public metadata manifest before selecting its EVOLUTION rows. That selector now reads only the same bounded prefix. No real HELD_OUT task, suite or reference program was loaded or executed. Four-arm checks used synthetic fixtures only.
+- The preflight made zero provider requests and opened zero test suites. Calibration used the pinned M4 Docker image, concurrency two, a maximum of four self-tests, a 16,000-token task limit including chat input, temperature zero, `qwen-plus`, Thinking off, one attempt and no fallback. Self-tests used only the public specification.
+- Policy SHA-256 was `6b142ce77eefbea66c935843cc409963cdaf8f610d63b8cca8a59dd8d6e68769`. M4 report SHA-256 was `aa28e8a726eaa9cb770fc80ed072777759fb7449096a75959e3e1831f6051b30`. M4 traces SHA-256 was `3870fc551d3d7f01b5cc1096b05b2e0d34080ebcb0952f03dde8876469a8759e`.
+
+## Distillation
+
+Each source supplied one request to `qwen-max`. The six cases passing both public and final checks requested a positive technique. The remaining cases requested an anti-pattern. The judge could abstain. A public success followed by a failed final score provides evidence of incomplete coverage, without identifying the private cause.
+
+| Requested pattern | Accepted | Abstained | Rejected | Total |
+| --- | --- | --- | --- | --- |
+| Positive | 4 | 0 | 2 | 6 |
+| Anti-pattern | 2 | 19 | 6 | 27 |
+
+All eight rejected responses hit the combined privacy, literal or instruction guard. The system retained only the reason code. No discarded text was kept. The six accepted texts had distinct normalized SHA-256 hashes. Their maximum length was 182 characters and 27 words. A single `text-embedding-v4` batch produced six 1024-dimensional vectors. The closest of the 15 pairs was 19 and 906 at cosine 0.864351, below the 0.95 rejection threshold.
+
+Three of the six rules concern ZIP handling. Sources 443 and 1057 produced checks on plot dimensionality and combination counts. Source 928 concerns letter pairs. This concentration limits the library coverage of the experiment. A single embedding threshold did not eliminate topical overlap.
+
+An independent `naive-v1` bank contains 33 safety-checked observations about visible operations and self-tests, with no judge, utility updates or gate. Its digest is `a62a238b0e5a45edda74932be5b8cd0fc17d9e5311788a5e602e509e2040e2a6`. Both memory modes use the same 1,200-byte low-trust block, at most three entries, and the same text validation. The public task specification takes precedence. Naive memory was not evaluated on real tasks in this stage.
+
+## Retrieval and calibration
+
+PostgreSQL excluded inactive, wrong-version and same-source rules before taking the top 12 English FTS matches and top 12 exact vector matches by cosine. Each channel contributed (13 minus rank) divided by 12, or zero if absent. Fusion used 35% FTS, 35% vector, 20% library-tag Jaccard and 10% utility, initially 0.5. For the top 12 fused results, the final score used 70% of the actual `qwen3-rerank` relevance score plus 30% of the first-stage score. Experience ID broke ties. SQLite used FTS5 BM25 with the same channel depths, exact cosine and fusion. Lexical ranks can differ between engines.
+
+Calibration used a fixed initial population with digest `51d4bbe34b136a4fff60ced5728d3bbb1ecb84fe964e90efa6e9b2d16c8c193b`. A committed generation or repair registered each distinct run, task and rule once. The completed cohort settled each rule using passes divided by injections. Rules with at least five injections and utility below 0.30 became inactive. This is an association with the selected tasks. It cannot establish the effect of a particular rule.
+
+| Run | Passed | Rate | Self-tests | Repairs | Chat calls | Chat tokens | P95 ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| calibration | 4/33 | 12.12% | 65 | 32 | 98 | 107540 | 60677.41 |
+
+Tasks 1004, 906, 928 and 19 passed. The 29 failures comprised 17 assertion failures, 10 type or value failures and two runtime failures. Eighteen failures passed their final public self-test. Nine tasks stopped repairs on a repeated signature. There were no infrastructure errors.
+
+Each row lists the chosen rule sources in rank order. The judge decision concerns a rule derived from that source's M4 evidence. The result concerns a new run that excluded that source's own rule. Chat calls exclude embedding and reranking.
+
+| Source | Requested | Judge + filters | Injected sources in order | Result | Repairs | Chat calls |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1124 | Anti-pattern | Abstained | 19, 906, 963 | ASSERTION | 2 | 4 |
+| 1137 | Positive | Rejected | 963, 906, 19 | ASSERTION | 1 | 3 |
+| 443 | Anti-pattern | Accepted | 906, 19, 1057 | TYPE_OR_VALUE | 0 | 2 |
+| 579 | Anti-pattern | Abstained | 928, 963, 19 | ASSERTION | 0 | 2 |
+| 636 | Anti-pattern | Abstained | 1057, 443, 928 | TYPE_OR_VALUE | 0 | 2 |
+| 532 | Anti-pattern | Abstained | 928, 1057, 443 | TYPE_OR_VALUE | 0 | 2 |
+| 267 | Anti-pattern | Abstained | 443, 906, 928 | ASSERTION | 0 | 2 |
+| 1004 | Positive | Rejected | 928, 906, 19 | Pass | 0 | 2 |
+| 528 | Anti-pattern | Abstained | 1057, 928, 963 | ASSERTION | 2 | 4 |
+| 553 | Anti-pattern | Rejected | 1057, 443, 928 | TYPE_OR_VALUE | 0 | 2 |
+| 567 | Anti-pattern | Rejected | 1057, 443, 906 | TYPE_OR_VALUE | 3 | 5 |
+| 477 | Anti-pattern | Rejected | 1057, 443, 19 | TYPE_OR_VALUE | 1 | 3 |
+| 915 | Anti-pattern | Abstained | 1057, 443, 963 | TYPE_OR_VALUE | 2 | 4 |
+| 637 | Anti-pattern | Abstained | 1057, 443, 928 | ASSERTION | 3 | 5 |
+| 89 | Anti-pattern | Rejected | 443, 19, 928 | ASSERTION | 3 | 5 |
+| 503 | Anti-pattern | Abstained | 1057, 443, 19 | TYPE_OR_VALUE | 0 | 2 |
+| 1057 | Anti-pattern | Accepted | 928, 443, 19 | ASSERTION | 2 | 4 |
+| 458 | Anti-pattern | Abstained | 1057, 906, 963 | ASSERTION | 0 | 2 |
+| 123 | Anti-pattern | Abstained | 19, 1057, 963 | ASSERTION | 0 | 2 |
+| 120 | Anti-pattern | Abstained | 1057, 443, 963 | ASSERTION | 2 | 4 |
+| 952 | Anti-pattern | Rejected | 1057, 19, 906 | ASSERTION | 3 | 5 |
+| 161 | Anti-pattern | Abstained | 906, 963, 1057 | ASSERTION | 0 | 2 |
+| 857 | Anti-pattern | Abstained | 963, 906, 19 | ASSERTION | 2 | 4 |
+| 906 | Positive | Accepted | 963, 19, 1057 | Pass | 0 | 2 |
+| 771 | Anti-pattern | Abstained | 963, 906, 19 | ASSERTION | 0 | 2 |
+| 765 | Anti-pattern | Abstained | 906, 963, 19 | TYPE_OR_VALUE | 2 | 4 |
+| 454 | Anti-pattern | Abstained | 963, 906, 19 | RUNTIME | 0 | 2 |
+| 928 | Positive | Accepted | 1057, 19, 906 | Pass | 0 | 2 |
+| 19 | Positive | Accepted | 963, 906, 1057 | Pass | 0 | 2 |
+| 594 | Anti-pattern | Rejected | 906, 963, 19 | TYPE_OR_VALUE | 0 | 2 |
+| 998 | Anti-pattern | Abstained | 906, 19, 963 | ASSERTION | 2 | 4 |
+| 13 | Anti-pattern | Abstained | 19, 906, 963 | RUNTIME | 2 | 4 |
+| 963 | Positive | Accepted | 906, 19, 1057 | ASSERTION | 0 | 2 |
+
+All 99 injections were distinct by run, task and rule. The records matched all 33 retrieval snapshots. No task received its own rule. The most used rule appeared on 21 tasks. All six met the retirement criteria.
+
+| Source | Pattern | Observed theme | Passes / injections | Utility | State |
+| --- | --- | --- | --- | --- | --- |
+| 19 | Positive | Creating a ZIP from a source directory | 3 / 21 | 0.1429 | Retired |
+| 443 | Anti-pattern | Aligning scatter coordinates with PCA dimensions | 0 / 12 | 0.0000 | Retired |
+| 906 | Positive | Preparing the archive destination directory | 3 / 19 | 0.1579 | Retired |
+| 928 | Positive | Counting letter pairs with a Cartesian product | 1 / 10 | 0.1000 | Retired |
+| 963 | Positive | Checking the source path before creating an archive | 2 / 18 | 0.1111 | Retired |
+| 1057 | Anti-pattern | Checking DataFrame cardinality for empty combinations | 3 / 19 | 0.1579 | Retired |
+
+Of 99 injections, 58 came from rules with a zipfile source tag. Only six of those 58 went to targets tagged zipfile. A shared ancillary library can contribute to tag overlap even when the rule addresses a different operation. In total, 66 of 99 assignments shared at least one tag.
+
+On these same 33 IDs the historical M4 Harness had seven passes. There were three historical pass-to-fail changes (1137, 637, 963) and no changes in the opposite direction. M4 is an earlier sample, so this difference does not estimate a causal effect. In particular, holding the observed rule assignments fixed and counting the archived M4 passes gives utilities between 0.0833 and 0.2632. All six values would also be below 0.30. This diagnostic uses no additional model requests or task executions. It highlights the dependence of absolute pass frequency on task difficulty.
+
+## Admission stopped before the paired gate
+
+The registered anchors in order were 654, 513, 560, 399, 574, 879, 763, 870, 678, 1129, 147, 990, 273, 785, 326, 1006. The plan specified two rounds of 16 Harness versus candidate pairs, alternating the leading arm and reusing candidate retrieval snapshots in round two. Admission required at least one eligible rule. Promotion would require complete identical anchor sets, zero regressions and positive net gain in each round, with at least one shared gain.
+
+After all calibration checkpoints and charges had committed, the empty-bank guard raised a ValueError. The stage exited with code 1 before writing its receipt. An independent read-only reconstruction verified all 33 scores, 99 registrations and the six utility calculations. The separate no-provider command `scripts/close_empty_rsi.py` checked the original policy and counters and committed a rejection and its audit in one transaction. The two provider ledger files retained their original SHA-256 digests.
+
+| Recorded field | Value |
+| --- | --- |
+| Admission audit | `retired-a989c0f72ce92e98a1b7` |
+| Reason | `empty_candidate_after_calibration` |
+| Candidate state | Rejected before paired evaluation |
+| Real anchor executions | 0 of 64 |
+| Round 1 and round 2 pass rates, gains and regressions | N/A |
+| Repeated gains and A/A and B/B disagreement | N/A |
+| Version v1 | Absent |
+
+Legacy integer counters record zero observations. The structured evidence records `measured=false`, empty rounds and null rates. With no active treatment, repeated Harness runs would measure sampling variation only. The approved disposition was to retain the rejection audit and skip all 64 executions. The entire USD 1.00 gate allowance remained unused. No replacement, reactivation, second candidate or real four-arm evaluation was attempted. The synthetic gate tests exercise acceptance, rejection and transaction rollback independently of these results.
+
+## Provider ledger and engineering checks
+
+| Stage | Protected requests | Protected USD | Requests / cap | Estimated USD / cap |
+| --- | --- | --- | --- | --- |
+| distill | 37 | 0.173706 | 34 / 37 | 0.031915 / 0.35 |
+| calibration | 132 | 0.268220 | 164 / 231 | 0.075099 / 0.55 |
+| gate | 160 | 0.439318 | 0 / 352 | 0.000000 / 1.00 |
+
+| Model | Calls | Input | Output | Estimated USD |
+| --- | --- | --- | --- | --- |
+| qwen-plus | 98 | 72054 | 35486 | 0.071402 |
+| qwen-max | 33 | 14644 | 409 | 0.031902 |
+| text-embedding-v4 | 34 | 4618 | 0 | 0.000367 |
+| qwen3-rerank | 33 | 33413 | 0 | 0.003343 |
+| Total | 198 | 124729 | 35895 | 0.107014 |
+
+All 198 requests settled with API usage. The total was 160,624 tokens. Each stage used its own ledger and could not borrow quota. Protected amounts are conservative preflight holds for the planned mandatory work. They do not predict final spend.
+
+These are planning costs in USD using the same per-request rounding as the ledger. Per million input and output tokens the rates are 0.40 and 1.20 for qwen-plus and 2.00 and 6.40 for qwen-max. Embedding uses 0.08 and reranking 0.10 per million input tokens. Provider invoices can differ.
+
+The isolated PostgreSQL schema contained only EVOLUTION runs. Verification matched generated step usage, retrieval keys, stored decisions and task scores to the ledgers. The project public tables remained empty. Managed Docker containers remaining after each stage, including stopped containers, totaled zero.
+
+| Check | Result |
+| --- | --- |
+| Offline make check | 280 passed, 19 environment-dependent tests skipped |
+| Full make check with Docker, PostgreSQL and Redis | 323 passed |
+| make test-infra | 40 passed |
+| make test-chaos | 7 passed, including 5 real SIGKILL points |
+| make test-rsi | 116 passed, including the two complete synthetic database cycles |
+
+These suites overlap. The full run used Ruff, formatting verification, mypy and pytest. The cycle has no blind-split CLI option. The dry plan, three disjoint ledgers, validated rule hashes, projected task results and terminal transcripts stay outside version control under `outputs/m5/`.
+
+# M5-A v2 | A larger candidate bank failed to produce a repeated gain
+
+**The gate rejected the candidate.** All 64 registered EVOLUTION task executions finished. The first round added one pass and the second added none. Neither round lost a pass. The only changing anchor, 763, received no memory. For all seven anchors with injected rules, A and B passed the same three tasks in both rounds. The gate published no experience version. No additional candidate or HELD_OUT run followed.
+
+## What changed before the rerun
+
+The first experiment ended at the empty-bank admission check. Its six rules were all inactive. The original observations, including the pre-gate rejection `retired-a989c0f72ce92e98a1b7`, remain above. The review authorized one follow-up with four changes.
+
+1. For each of the 33 source tasks, the judge saw the public specification, observed calls, public diagnostics, up to 1,100 characters of the final generated program and up to 850 characters of the agent's own tests. The excerpts omit comments, docstrings and nonempty string values. Both sit inside one escaped untrusted block. The scoring projection carries only the outcome, category and an allowlisted exception type. No official suite code, official failure text or official assertions enter the judge prompt.
+2. Validation checks the entry point and private identifiers separately from library functions and built-in exceptions. Technical names such as `reset_index`, ordinary booleans and generic dimensions are allowed. Rules still require a single line of at most 80 words and 320 characters, with safeguards against benchmark references, private tests, data literals, credentials and instructions. Each rejected judgment retains a reason code without its text.
+3. A rule needs a raw reranker score of at least 0.35. Rules tagged with a third-party library require at least one shared third-party tag. ZIP rules always require a `zipfile` target. Sharing `os` cannot clear a specialized domain check. The existing 70/30 fusion orders eligible rules, with at most three selected and no padding. Empty selections are saved and replayed.
+4. The calibration transaction compares each rule against M4 Harness on its exact set of distinct injected tasks. With at least five exposures, a lower pass count retires the rule. The rule also retires when neither side passes any task. The rule stays active if both counts are equal and positive. For fewer than five exposures, the rule stays active even if the available outcomes are unfavorable. A rule with zero exposures has no measured rate or lift. Its ranking prior remains 0.5.
+
+The zero-request preflight verified the original 33/16 split, no overlap, identical source and anchor order, the frozen M4 report and trace hashes, and the sandbox image. The seed remained `veriflow-m5-anchor-v1`. The policy SHA-256 is `733d73160f8fb9148c6e72ca8ba6710ed0c9e32253744c2830a6f181523bdd15`. Chat generation settings remained fixed at `qwen-plus`, temperature zero, Thinking off, no fallback, one attempt, four self-tests at most and concurrency two. The two versions use separate experiment directories and PostgreSQL schemas. The four changes were evaluated together. The experiment cannot isolate the contribution of each change.
+
+## Judge decisions
+
+| Requested pattern | Accepted | Abstained | Rejected | Total |
+| --- | --- | --- | --- | --- |
+| Positive | 5 | 0 | 1 | 6 |
+| Anti-pattern | 19 | 2 | 6 | 27 |
+
+The two abstentions concerned sources 89 and 915. The seven rejections were `private_test` (567, 594, 637, 1124), `code_fence` (503, 906) and `specific_literal` (998). In v1, 19 of 27 proposed anti-patterns had no recommendation. In v2, two of 27 had none. The earlier rejection codes were coarse, so individual v1 decisions cannot be relabeled retrospectively.
+
+The 24 accepted rules were at most 36 words and 222 characters. All had unique normalized hashes. Three embedding batches produced 24 vectors of 1,024 dimensions. The maximum cosine similarity among the 276 pairs was 0.815360 (sources 528 and 579), below 0.95. Among the accepted sources, ten carry a pandas tag, nine a matplotlib tag and seven a numpy tag. Tags can overlap. The initial candidate digest was `6d85f150087b9287c0dbe49b3f60884c7dd741deb59109ce1eaf1ae8abb2bfbc`. All 33 safety-screened raw observations reproduced the v1 naive bank digest `a62a238b0e5a45edda74932be5b8cd0fc17d9e5311788a5e602e509e2040e2a6`. No naive arm ran on real tasks.
+
+## Source calibration
+
+| Measure | m5a-v1 | m5a-v2 |
+| --- | --- | --- |
+| Accepted / abstained / rejected | 6 / 19 / 8 | 24 / 2 / 7 |
+| Accepted positive / anti-pattern | 4 / 2 | 5 / 19 |
+| Tasks receiving at least one rule | 33/33 | 20/33 |
+| Distinct settled injections | 99 | 38 |
+| ZIP rules sent outside the ZIP domain | 52/58 | 0/4 |
+| Calibration passes | 4/33 (12.12%) | 6/33 (18.18%) |
+| Historical M4 Harness on the same tasks | 7/33 (21.21%) | 7/33 (21.21%) |
+| Rules with at least five exposures | 6 | 3 |
+| Retired / active | 6 / 0 | 2 / 22 |
+| Actual paired gate executions | 0 | 64 |
+
+Of the 396 ranked calibration pairs, 145 failed the domain check and another 209 missed the score floor within their domain. Of 42 eligible pairs, 38 were selected. Thirteen tasks received zero rules, nine received one, four received two and seven received three. The stored selections matched all 38 distinct registrations with no same-source injection. There were four ZIP injections, all on ZIP tasks. A shared specialized tag does not establish that the rule addresses the right operation.
+
+The six passes were 19, 532, 553, 906, 928 and 1004. V2 retained all four v1 passes and added 532 and 553. Relative to M4 Harness, v2 gained those two and lost 637, 963 and 1137. In v2, task 532 received no memory and task 553 received the rule from 532. The two new passes cannot both be attributed to memory. Seventeen of the 27 final failures passed the last generated self-test.
+
+| V2 calibration exposure | Tasks | M4 Harness passes | V1 passes | V2 passes |
+| --- | --- | --- | --- | --- |
+| Any | 20 | 4 | 2 | 3 |
+| None | 13 | 3 | 2 | 3 |
+
+Rows below refer to two different uses of a task. A judge decision applies to the archived M4 trajectory for that ID. The calibration outcome comes from a fresh solve that excluded the ID's own rule. The source numbers in the fourth column are in injection order. A dash means no memory was delivered.
+
+| Source | Requested | Judge + filters | Injected sources in order | Result | Repairs | Chat calls |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1124 | Anti-pattern | Rejected (private_test) | — | ASSERTION | 0 | 2 |
+| 1137 | Positive | Accepted | — | ASSERTION | 2 | 4 |
+| 443 | Anti-pattern | Accepted | — | TYPE_OR_VALUE | 2 | 4 |
+| 579 | Anti-pattern | Accepted | 528, 532 | TYPE_OR_VALUE | 0 | 2 |
+| 636 | Anti-pattern | Accepted | 532, 1057 | TYPE_OR_VALUE | 1 | 3 |
+| 532 | Anti-pattern | Accepted | — | Pass | 0 | 2 |
+| 267 | Anti-pattern | Accepted | — | ASSERTION | 0 | 2 |
+| 1004 | Positive | Accepted | — | Pass | 2 | 4 |
+| 528 | Anti-pattern | Accepted | 532, 579, 857 | ASSERTION | 2 | 4 |
+| 553 | Anti-pattern | Accepted | 532 | Pass | 1 | 3 |
+| 567 | Anti-pattern | Rejected (private_test) | 532 | ASSERTION | 1 | 3 |
+| 477 | Anti-pattern | Accepted | 532, 636, 1057 | ASSERTION | 2 | 4 |
+| 915 | Anti-pattern | Abstained | 532 | TYPE_OR_VALUE | 0 | 2 |
+| 637 | Anti-pattern | Rejected (private_test) | 532 | ASSERTION | 2 | 4 |
+| 89 | Anti-pattern | Abstained | — | ASSERTION | 3 | 5 |
+| 503 | Anti-pattern | Rejected (code_fence) | 1057 | TYPE_OR_VALUE | 0 | 2 |
+| 1057 | Anti-pattern | Accepted | 532, 458, 765 | ASSERTION | 0 | 2 |
+| 458 | Anti-pattern | Accepted | 1057 | ASSERTION | 0 | 2 |
+| 123 | Anti-pattern | Accepted | 771, 765, 454 | ASSERTION | 0 | 2 |
+| 120 | Anti-pattern | Accepted | — | ASSERTION | 0 | 2 |
+| 952 | Anti-pattern | Accepted | 1057, 161 | ASSERTION | 3 | 5 |
+| 161 | Anti-pattern | Accepted | — | ASSERTION | 0 | 2 |
+| 857 | Anti-pattern | Accepted | 454 | ASSERTION | 2 | 4 |
+| 906 | Positive | Rejected (code_fence) | 963, 454, 19 | Pass | 0 | 2 |
+| 771 | Anti-pattern | Accepted | — | ASSERTION | 1 | 3 |
+| 765 | Anti-pattern | Accepted | 454 | ASSERTION | 2 | 4 |
+| 454 | Anti-pattern | Accepted | 857, 771 | RUNTIME | 0 | 2 |
+| 928 | Positive | Accepted | — | Pass | 0 | 2 |
+| 19 | Positive | Accepted | 454, 963, 771 | Pass | 0 | 2 |
+| 594 | Anti-pattern | Rejected (private_test) | 454 | TYPE_OR_VALUE | 1 | 3 |
+| 998 | Anti-pattern | Rejected (specific_literal) | — | ASSERTION | 1 | 3 |
+| 13 | Anti-pattern | Accepted | — | ASSERTION | 3 | 5 |
+| 963 | Positive | Accepted | 19, 454, 771 | RUNTIME | 0 | 2 |
+
+### Lift on the actual injection subset
+
+The table shows the state at the calibration freeze. A task can contribute to several rules. The associations below compare historical scores on exactly the same IDs. Exposure was neither randomized nor isolated to one rule.
+
+| Source | Type | Source tags | Exposures | M4 passes | V2 passes | M4 rate | V2 rate | Lift (pp) | State |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 13 | Anti-pattern | ftplib, os, subprocess | 0 | — | — | N/A | N/A | N/A | Active |
+| 19 | Positive | glob, os, zipfile | 2 | 2 | 1 | 100.00% | 50.00% | -50.00 | Active |
+| 120 | Anti-pattern | datetime, pandas, random | 0 | — | — | N/A | N/A | N/A | Active |
+| 123 | Anti-pattern | glob, os, pandas | 0 | — | — | N/A | N/A | N/A | Active |
+| 161 | Anti-pattern | datetime, pandas, re | 1 | 0 | 0 | 0.00% | 0.00% | 0.00 | Active |
+| 267 | Anti-pattern | matplotlib, numpy, scipy | 0 | — | — | N/A | N/A | N/A | Active |
+| 443 | Anti-pattern | matplotlib, numpy, sklearn | 0 | — | — | N/A | N/A | N/A | Active |
+| 454 | Anti-pattern | glob, os, shutil | 7 | 3 | 2 | 42.86% | 28.57% | -14.29 | Retired |
+| 458 | Anti-pattern | json, pandas, re | 1 | 0 | 0 | 0.00% | 0.00% | 0.00 | Active |
+| 477 | Anti-pattern | matplotlib, numpy, pandas | 0 | — | — | N/A | N/A | N/A | Active |
+| 528 | Anti-pattern | collections, csv, matplotlib, pandas | 1 | 0 | 0 | 0.00% | 0.00% | 0.00 | Active |
+| 532 | Anti-pattern | collections, matplotlib, numpy, scipy | 9 | 1 | 1 | 11.11% | 11.11% | 0.00 | Active |
+| 553 | Anti-pattern | matplotlib, numpy, pandas | 0 | — | — | N/A | N/A | N/A | Active |
+| 579 | Anti-pattern | collections, csv, matplotlib, unicodedata | 1 | 0 | 0 | 0.00% | 0.00% | 0.00 | Active |
+| 636 | Anti-pattern | matplotlib, numpy, pandas | 1 | 0 | 0 | 0.00% | 0.00% | 0.00 | Active |
+| 765 | Anti-pattern | os, pathlib, shutil | 2 | 0 | 0 | 0.00% | 0.00% | 0.00 | Active |
+| 771 | Anti-pattern | csv, os, pathlib, re | 4 | 2 | 1 | 50.00% | 25.00% | -25.00 | Active |
+| 857 | Anti-pattern | glob, os, shutil, time, warnings | 2 | 0 | 0 | 0.00% | 0.00% | 0.00 | Active |
+| 928 | Positive | collections, itertools, string | 0 | — | — | N/A | N/A | N/A | Active |
+| 952 | Anti-pattern | datetime, pandas, random | 0 | — | — | N/A | N/A | N/A | Active |
+| 963 | Positive | glob, os, pathlib, zipfile | 2 | 2 | 2 | 100.00% | 100.00% | 0.00 | Active |
+| 1004 | Positive | collections, matplotlib, re, urllib | 0 | — | — | N/A | N/A | N/A | Active |
+| 1057 | Anti-pattern | itertools, numpy, pandas | 5 | 0 | 0 | 0.00% | 0.00% | 0.00 | Retired |
+| 1137 | Positive | bs4, json, re, requests | 0 | — | — | N/A | N/A | N/A | Active |
+
+Only three rules reached five observations. Rule 454 fell from 3/7 to 2/7. Rule 1057 had 0/5 in both samples and triggered the zero-baseline guard. Rule 532 stayed at 1/9 and remained active. None of the three improved. Of 22 active rules, 11 had no observations and 10 had one to four. The latter ten include 19 and 771, whose small samples had lower rates than M4. The minimum exposure requirement prevented retiring them. The 22 active rules formed the single frozen candidate `036b25ad92b9a85a8f4b20ea5e6a6222bf97d9d0b557e5a3c3b221b269f0915a`. Eligibility to enter the paired gate is distinct from evidence of a benefit.
+
+## Paired gate on 16 registered EVOLUTION anchors
+
+Each round paired Harness (A) with the same frozen candidate (B). The schedule alternated the leading arm across tasks and reversed the order in round two. Both rounds used all 16 IDs. The registered rule requires zero regressions and a strictly positive net gain in each round, plus at least one gain on the same ID in both rounds.
+
+| Round | A | B | Gains | Regressions | Net |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 4/16 | 5/16 | 763 | none | 1 |
+| 2 | 4/16 | 4/16 | none | none | 0 |
+
+No gain repeated. A/A disagreement was 0/16 (0.00%). B/B disagreed only on 763, or 1/16 (6.25%).
+
+| Anchor | A1 | B1 | A2 | B2 | B sources in both rounds |
+| --- | --- | --- | --- | --- | --- |
+| 654 | F | F | F | F | — |
+| 513 | F | F | F | F | 553, 532 |
+| 560 | F | F | F | F | 532, 120 |
+| 399 | F | F | F | F | — |
+| 574 | F | F | F | F | — |
+| 879 | P | P | P | P | 477, 161 |
+| 763 | F | P | F | F | — |
+| 870 | P | P | P | P | 553, 765 |
+| 678 | P | P | P | P | 123 |
+| 1129 | F | F | F | F | — |
+| 147 | F | F | F | F | — |
+| 990 | P | P | P | P | — |
+| 273 | F | F | F | F | — |
+| 785 | F | F | F | F | 771 |
+| 326 | F | F | F | F | — |
+| 1006 | F | F | F | F | 19, 1137 |
+
+P and F denote final EVOLUTION pass and fail. The B sources column lists one saved selection used in both rounds. All 16 B2 snapshots matched B1, including nine empty selections. B2 used zero new retrieval requests. Each A run used no memory.
+
+| Memory delivered to B | Round | Tasks | A passes | B passes | Gained IDs | Lost IDs |
+| --- | --- | --- | --- | --- | --- | --- |
+| Yes | 1 | 7 | 3 | 3 | — | — |
+| Yes | 2 | 7 | 3 | 3 | — | — |
+| No | 1 | 9 | 1 | 2 | 763 | — |
+| No | 2 | 9 | 1 | 1 | — | — |
+
+The seven exposed anchors received 12 rule assignments per round. Six assignments came from rules with zero prior exposures, four from rules with one to four, and two from the single retained rule with at least five observations. A domain match checks the source libraries. It cannot guarantee that a particular exception, empty-input behavior or return type transfers to the target contract.
+
+Anchor 763 received no memory in either round. Across its four executions, the four initial candidate snapshots were all distinct and the four agent-authored self-tests were also all distinct, despite temperature zero. Only B1 passed. This is consistent with sampling variability. The exposure breakdown is descriptive and does not change the registered 16-pair decision.
+
+The transaction for audit `gate-839c24e800f34fc70337` recorded `approved=false` and `nonpositive_gain,no_repeated_gain`. Its summary counts 0 repeated gains and 0 distinct anchor regressions across the rounds, with a net of 0. These counts differ in definition from the per-round changes above. The candidate was marked rejected. No `v1` was published.
+
+### Retrieval and task accounting
+
+| Cohort | Scored pairs | Domain rejected | Below floor in domain | Eligible | Selected | Exposed tasks | Empty snapshots | ZIP outside domain |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| calibration | 396 | 145 | 209 | 42 | 38 | 20 | 13 | 0 |
+| gate | 192 | 85 | 95 | 12 | 12 | 7 | 9 | 0 |
+
+Domain rejections are counted first, with the score threshold applied to the remainder. The gate row is for B1. The database recorded 38 settled calibration injections and 24 observation-only gate injections. The 16 archived queries were embedded in two batches for B1. A read-only check reconstructed the two initial top-12 lists and compared all 588 fused scores and the final selections against the saved vectors and rankings. No extra provider calls were used.
+
+| Run | Passed | Rate | Self-tests | Repairs | Chat calls | Chat tokens | P95 ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| calibration | 6/33 | 18.18% | 64 | 31 | 97 | 107831 | 65340.48 |
+| a1 | 4/16 | 25.00% | 31 | 15 | 47 | 48607 | 59751.7 |
+| b1 | 5/16 | 31.25% | 37 | 21 | 53 | 61575 | 67185.1 |
+| a2 | 4/16 | 25.00% | 33 | 17 | 49 | 52693 | 70421.62 |
+| b2 | 4/16 | 25.00% | 39 | 23 | 55 | 68951 | 76423.02 |
+
+| Cohort | Failure counts | Failed after a passing self-test | Circuit counts |
+| --- | --- | --- | --- |
+| calibration | ASSERTION 19, TYPE_OR_VALUE 6, RUNTIME 2 | 17 | repeated_error_signature 10, noop_code_diff_detected 1 |
+| a1 | ASSERTION 6, TYPE_OR_VALUE 6 | 8 | repeated_error_signature 4 |
+| b1 | ASSERTION 6, TYPE_OR_VALUE 5 | 7 | repeated_error_signature 6 |
+| a2 | ASSERTION 6, TYPE_OR_VALUE 6 | 7 | repeated_error_signature 2 |
+| b2 | ASSERTION 6, TYPE_OR_VALUE 6 | 6 | repeated_error_signature 5 |
+
+Self-tests count executed checks. Chat calls and tokens exclude judge, embedding and reranking usage. Circuit reasons are reported separately from terminal score categories.
+
+Across the two rounds, A used 32 repairs, 96 chat calls and 101,300 chat tokens (USD 0.069000). B used 44 repairs, 108 chat calls and 130,526 chat tokens (USD 0.086804), plus 36,831 retrieval input tokens (USD 0.003638). For the seven exposed anchors alone, repairs totaled 13 for A and 22 for B. The higher observed resource use came with identical outcomes on those anchors. Different samples also consumed different numbers of tokens on unexposed anchors, so the full cost difference cannot be assigned to memory.
+
+## V2 accounting and verification
+
+The original M5-A ceiling of 620 requests and USD 1.90 covers both experimental versions. V1 left 422 requests and USD 1.792986. Before dispatch, the dry run protected 286 requests across the three stages. The initial request allocations were 37, 202 and 183. The gate inherited one unused request from distillation and 68 from calibration. Its effective limit was 252. Dollar ceilings stayed separate.
+
+| Stage | Protected requests | Protected USD | Requests / cap | Estimated USD / cap |
+| --- | --- | --- | --- | --- |
+| distill | 37 | 0.266756 | 36 / 37 | 0.056719 / 0.318085 |
+| calibration | 103 | 0.267923 | 134 / 202 | 0.081642 / 0.474901 |
+| gate | 146 | 0.439171 | 222 / 252 | 0.159442 / 1.000000 |
+
+The following model totals cover v2 only. Every charge has provider usage. Costs use the same per-request pricing estimates as v1.
+
+| Model | Calls | Input | Output | Estimated USD |
+| --- | --- | --- | --- | --- |
+| qwen-plus | 301 | 221646 | 118011 | 0.230280 |
+| qwen-max | 33 | 25934 | 751 | 0.056672 |
+| text-embedding-v4 | 9 | 7332 | 0 | 0.000587 |
+| qwen3-rerank | 49 | 102628 | 0 | 0.010264 |
+| Total | 392 | 357540 | 118762 | 0.297803 |
+
+| Experiment | Calls | Input | Output | Tokens | Estimated USD |
+| --- | --- | --- | --- | --- | --- |
+| m5a-v1 | 198 | 124729 | 35895 | 160624 | 0.107014 |
+| m5a-v2 | 392 | 357540 | 118762 | 476302 | 0.297803 |
+| Combined | 590 | 482269 | 154657 | 636926 | 0.404817 |
+
+All 590 requests were settled. The combined allowance left 30 requests and USD 1.495183 unused. No fallback, Thinking, duplicate trace keys, unresolved reservations or infrastructure failures occurred. Cross-checks linked all 301 v2 solver and self-test requests to recorded steps. Official scoring opened 33 EVOLUTION suites for calibration and 64 for the paired gate. Blind scoring steps retained no code or stderr. Distillation and the preflight opened no suites. No real HELD_OUT data was read or executed.
+
+| Check | V2 result |
+| --- | --- |
+| Offline `make check` | 334 passed, 19 environment-dependent checks skipped |
+| Full `make check` with Docker, PostgreSQL and Redis | 383 passed |
+| `make test-infra` | 40 passed |
+| `make test-chaos` | 7 passed, including five SIGKILL cases |
+| `make test-rsi` | 176 passed |
+
+These test sets overlap. The suites include synthetic injection, empty-selection replay, historical baseline validation, positive-tie and zero-baseline boundaries, idempotent settlement, ledger carry-over and read-only four-arm tests. The v1 evidence checksums and logical fingerprint of its eight PostgreSQL tables matched the pre-run snapshot. The two experiment roots are `outputs/m5/m5a-v1/` and `outputs/m5/m5a-v2/`. The corresponding schemas are `vf_m5a_v1` and `vf_m5a_v2`. The independent verification scripts and full sanitized terminal record are under `outputs/m5/review-v2/`. The project public tables stayed empty and the managed sandbox count returned to zero.

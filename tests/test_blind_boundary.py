@@ -55,7 +55,7 @@ async def test_online_repair_score_storage_and_distillation(local_settings, spli
     rt = build_runtime(local_settings, llm_override=llm)
     await rt.startup()
     try:
-        exp = ExperienceRule(exp_id="online", rule_text="Check edge cases.")
+        exp = ExperienceRule(exp_id="online", version_tag="naive-v1", rule_text="Check edge cases.")
         await rt.store.save_experience(exp)
         rt.retriever.retrieve = AsyncMock(return_value=[exp])
         summary = await rt.eval_runner.execute_batch(
@@ -66,7 +66,7 @@ async def test_online_repair_score_storage_and_distillation(local_settings, spli
         assert resumed == summary.tasks[0] and len(llm.calls) == 3
         assert rt.retriever.retrieve.await_count == 1
         stored = (await rt.store.list_experiences())[0]
-        assert stored.inject_count == int(split == DatasetSplit.EVOLUTION)
+        assert stored.inject_count == 0  # Only the explicit calibration stage can update utility.
         traces = await rt.store.list_steps("example")
         assert any(t.phase == StepPhase.REPAIR for t in traces)
         blind = traces[-1]

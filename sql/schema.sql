@@ -120,3 +120,28 @@ CREATE INDEX IF NOT EXISTS idx_experiences_fts
 
 CREATE INDEX IF NOT EXISTS idx_experiences_libs
     ON experiences USING GIN (lib_tags);
+
+-- Immutable RSI decisions. Also upgrade an existing M3/M4 schema.
+ALTER TABLE gate_audits ADD COLUMN IF NOT EXISTS details_json TEXT NOT NULL DEFAULT '{}';
+CREATE TABLE IF NOT EXISTS experience_versions (
+    version_tag TEXT PRIMARY KEY,
+    digest TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('frozen','rejected','promoted','published'))
+);
+
+CREATE TABLE IF NOT EXISTS retrieval_snapshots (
+    run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+    task_id TEXT NOT NULL,
+    version_tag TEXT NOT NULL,
+    rules_json TEXT NOT NULL,
+    PRIMARY KEY (run_id, task_id)
+);
+
+CREATE TABLE IF NOT EXISTS experience_injections (
+    run_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    exp_id TEXT NOT NULL REFERENCES experiences(exp_id),
+    settled INTEGER NOT NULL DEFAULT 0 CHECK(settled IN (0,1)),
+    PRIMARY KEY (run_id,task_id,exp_id),
+    FOREIGN KEY (run_id,task_id) REFERENCES retrieval_snapshots(run_id,task_id) ON DELETE CASCADE
+);

@@ -8,11 +8,12 @@ from veriflow.config import Settings
 from veriflow.eval.catalog import TaskCatalog, check_mode
 from veriflow.eval.summary import build_summary
 from veriflow.harness.engine import HarnessEngine
-from veriflow.protocols import CheckpointStore, StateStore
+from veriflow.protocols import CheckpointStore, ExperienceStore, StateStore
 from veriflow.rsi.retriever import HybridExperienceRetriever
 from veriflow.schemas import (
     BenchmarkTask,
     DatasetSplit,
+    ExperienceRule,
     RunMode,
     RunRecord,
     RunSummaryResponse,
@@ -37,6 +38,61 @@ class EvalRunner:
         self._retriever = retriever
         self._catalog = catalog or TaskCatalog()
 
+    async def _lessons(
+        self, run: RunRecord, task: BenchmarkTask, epoch: int | None
+    ) -> list[ExperienceRule]:
+        if run.mode not in (RunMode.NAIVE_MEMORY, RunMode.GATED_RSI):
+            return []
+        if self._retriever is None or not isinstance(self._store, ExperienceStore):
+            raise RuntimeError("Missing RSI backend")
+        version = "naive-v1" if run.mode == RunMode.NAIVE_MEMORY else run.rsi_version
+        if run.mode == RunMode.GATED_RSI and (not version or version == "naive-v1"):
+            raise ValueError("Invalid gated version")
+        writable = run.dataset_split == DatasetSplit.EVOLUTION
+        if writable:
+            previous = await self._store.retrieval_snapshot(run.run_id, task.task_id)
+            if previous is not None:
+                return previous
+        reuse = run.config_json.get("reuse_retrieval")
+        if reuse:
+            parent = await self._store.get_run(reuse)
+            if (
+                not writable
+                or not parent
+                or run.config_json.get("rsi_stage") != "gate"
+                or parent.dataset_split != run.dataset_split
+                or parent.mode != run.mode
+                or parent.status != "completed"
+                or parent.rsi_version != version
+                or parent.config_json.get("rsi_stage") != "gate"
+                or any(
+                    parent.config_json.get(k) != run.config_json.get(k)
+                    for k in ("task_ids", "bank_digest", "policy_sha256")
+                )
+            ):
+                raise ValueError("Inconsistent retrieval replay")
+            saved = await self._store.retrieval_snapshot(reuse, task.task_id)
+            if saved is None:
+                raise ValueError("Missing gate retrieval snapshot")
+            rules = saved
+        else:
+            rules = await self._retriever.retrieve(
+                query=task.instruct_prompt,
+                lib_tags=task.libs,
+                version_tag=version,
+                top_k=3,
+                exclude_source=task.task_id,
+                key=f"recall/{run.run_id}/{task.task_id}",
+            )
+        if any(
+            r.source_task_id == task.task_id or not r.active or r.version_tag != version
+            for r in rules
+        ):
+            raise ValueError("Invalid experience source or version")
+        if writable:
+            await self._store.save_retrieval_snapshot(run.run_id, task.task_id, rules, epoch=epoch)
+        return rules
+
     async def execute_one(
         self, *, run_id: str, task: BenchmarkTask, epoch: int | None = None
     ) -> TaskRecord:
@@ -48,7 +104,16 @@ class EvalRunner:
         if not isinstance(expected, list) or task.task_id not in expected:
             raise ValueError("Task outside persisted selection")
         if task.task_id.startswith("BigCodeBench/"):
-            check_mode(run.dataset_split, run.mode)
+            cycle = (
+                run.mode == RunMode.GATED_RSI
+                and isinstance(self._catalog, TaskCatalog)
+                and self._catalog.cycle
+                and run.dataset_split == DatasetSplit.EVOLUTION
+                and run.config_json.get("rsi_stage") in ("calibration", "gate")
+                and run.config_json.get("dispatch") == "experiment"
+            )
+            if not cycle:
+                check_mode(run.dataset_split, run.mode)
             if self._catalog.select(task.split, [task.task_id])[0] != task:
                 raise ValueError("Task differs from frozen catalog")
             if run.model_name != self._settings.openai_model:
@@ -57,15 +122,8 @@ class EvalRunner:
         if existing and existing.status in (TaskStatus.SUCCEEDED, TaskStatus.FAILED):
             return existing
 
-        experiences = []
-        if run.mode in (RunMode.NAIVE_MEMORY, RunMode.GATED_RSI) and self._retriever is not None:
-            experiences = await self._retriever.retrieve(
-                query=task.instruct_prompt,
-                lib_tags=task.libs,
-                version_tag=None if run.mode == RunMode.NAIVE_MEMORY else run.rsi_version,
-                top_k=3,
-            )
-        rec = await self._harness.execute_task(
+        experiences = await self._lessons(run, task, epoch)
+        return await self._harness.execute_task(
             run_id=run_id,
             task=task,
             mode=run.mode,
@@ -73,10 +131,6 @@ class EvalRunner:
             experiences=experiences,
             epoch=epoch,
         )
-        if run.dataset_split == DatasetSplit.EVOLUTION and rec.final_passed is not None:
-            for exp in experiences:
-                await self._store.update_experience_utility(exp.exp_id, passed=rec.final_passed)
-        return rec
 
     async def execute_batch(
         self,

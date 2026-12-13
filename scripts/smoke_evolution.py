@@ -17,7 +17,7 @@ from veriflow.config import Settings
 from veriflow.context.compressor import diagnostic_stats
 from veriflow.context.sanitizer import wrap_untrusted_output
 from veriflow.context.selftest import check_self_test
-from veriflow.eval.catalog import MANIFEST, MANIFEST_SHA256, TaskCatalog, verified_bytes
+from veriflow.eval.catalog import MANIFEST_SHA256, TaskCatalog, evolution_rows
 from veriflow.llm.budget import BatchBudget, request_cost_bound
 from veriflow.llm.client import OpenAICompatibleLLMClient
 from veriflow.llm.prompts import (
@@ -43,10 +43,10 @@ def require(ok: bool, reason: str) -> None:
 
 
 def selection() -> dict[str, list[str]]:
-    manifest = json.loads(verified_bytes(MANIFEST, DIGEST))
+    population = evolution_rows()
     chosen = {}
     for lib, quota in QUOTAS.items():
-        rows = [r for r in manifest["evolution"] if r["primary_lib"] == lib]
+        rows = [r for r in population if r["primary_lib"] == lib]
         rows.sort(key=lambda r: hashlib.sha256(f"{SEED}:{r['task_id']}".encode()).digest())
         for row in rows[:quota]:
             chosen[row["task_id"]] = row["libs"]

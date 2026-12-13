@@ -7,10 +7,11 @@ import json
 import math
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeVar
 
 from veriflow.schemas import LLMResponse
 
@@ -18,9 +19,58 @@ from veriflow.schemas import LLMResponse
 _MODEL_PRICE_PER_1K = {
     "qwen-plus": (0.0004, 0.0012),
     "qwen-flash": (0.0001, 0.0003),
-    "qwen-max": (0.0020, 0.0060),
+    "qwen-max": (0.0020, 0.0064),
+    "text-embedding-v4": (0.00008, 0.0),
+    "qwen3-rerank": (0.0001, 0.0),
 }
 _MICRO = 1_000_000
+_T = TypeVar("_T")
+# V1 spent 198 requests and 107014 microdollars. Carry only the unused request
+# count from the first two V2 stages to the gate. USD ceilings stay independent.
+V1_SPENT = (198, 107_014)
+M5_LIMITS = {"distill": (37, 318_085), "calibration": (202, 474_901), "gate": (183, 1_000_000)}
+
+
+def gate_capacity(root: Path) -> int:
+    capacity = M5_LIMITS["gate"][0]
+    for name in ("distill", "calibration"):
+        prior = root / (name + ".db")
+        if not prior.exists():
+            continue
+        with closing(sqlite3.connect(prior.absolute().as_uri() + "?mode=ro", uri=True)) as conn:
+            used, pending, cost = conn.execute(
+                "SELECT count(*),count(*) FILTER(WHERE state!='SETTLED'),coalesce(sum(cost_micros),0) FROM charges"
+            ).fetchone()
+        n, limit = M5_LIMITS[name]
+        if pending or not 0 < used <= n or cost > limit:
+            raise BatchBudgetExhausted("Invalid or unfinished earlier ledger")
+        capacity += n - used
+    return capacity
+
+
+def retrieval_quote(query: str, documents: list[str] | None = None) -> float:
+    # For reranking, each pair incurs the query cost. Include service framing per pair.
+    docs = documents or [""]
+    tokens = sum(len(query.encode()) + len(d.encode()) + 128 for d in docs)
+    return estimate_cost_usd("qwen3-rerank" if documents else "text-embedding-v4", tokens, 0)
+
+
+def stage_limits(stage: str) -> tuple[int, float]:
+    if (
+        sum(n for n, _ in M5_LIMITS.values()) + V1_SPENT[0] != 620
+        or sum(x for _, x in M5_LIMITS.values()) + V1_SPENT[1] != 1_900_000
+    ):
+        raise ValueError("Invalid stage allocation")
+    n, micros = M5_LIMITS[stage]
+    return n, micros / _MICRO
+
+
+class InvalidBillablePayload(ValueError):
+    """A provider returned usable metering but malformed results."""
+
+    def __init__(self, tokens: int):
+        super().__init__("Malformed retrieval response with provider usage")
+        self.tokens = tokens
 
 
 class BudgetExceeded(RuntimeError):
@@ -140,6 +190,55 @@ class BatchBudget:
             ).fetchone()[0]
             return float(amount) / _MICRO
 
+    @classmethod
+    def for_stage(cls, root: Path, stage: str, mandatory: dict[str, float]) -> BatchBudget:
+        calls, usd = stage_limits(stage)
+        if stage == "gate":
+            calls = gate_capacity(root)
+        if len(mandatory) > calls or sum(_micro(v) for v in mandatory.values()) > _micro(usd):
+            raise BatchBudgetExhausted("mandatory stage calls exceed allocation")
+        return cls(root / (stage + ".db"), max_calls=calls, max_usd=usd, mandatory=mandatory)
+
+    async def request_input(
+        self,
+        key: str,
+        model: str,
+        quote: float,
+        request: Callable[[], Awaitable[tuple[_T, int]]],
+    ) -> _T:
+        hold = self.reserve(key, model, quote)
+        try:
+            result, tokens = await request()
+        except InvalidBillablePayload as exc:
+            self.settle_input(hold, exc.tokens)
+            self.pause()
+            raise
+        self.settle_input(hold, tokens)
+        return result
+
+    def settle_input(self, charge: Charge, tokens: int) -> None:
+        """Embedding and reranking have no output-token charge."""
+        from veriflow.schemas import LLMUsage
+
+        if (
+            charge.model not in ("text-embedding-v4", "qwen3-rerank")
+            or type(tokens) is not int
+            or tokens <= 0
+        ):
+            raise RuntimeError("Invalid retrieval usage")
+        self.settle(
+            charge,
+            LLMResponse(
+                content="",
+                model=charge.model,
+                usage=LLMUsage(
+                    prompt_tokens=tokens,
+                    total_tokens=tokens,
+                    estimated_cost_usd=estimate_cost_usd(charge.model, tokens, 0),
+                ),
+            ),
+        )
+
     def pause(self) -> None:
         self._paused = True
 
@@ -167,9 +266,17 @@ class BatchBudget:
 
     def settle(self, charge: Charge, response: LLMResponse) -> None:
         usage = response.usage
-        if usage.prompt_tokens <= 0 or usage.completion_tokens < 0:
+        if (
+            usage.prompt_tokens <= 0
+            or usage.completion_tokens < 0
+            or usage.total_tokens != usage.prompt_tokens + usage.completion_tokens
+        ):
             raise RuntimeError("Missing provider usage")
         cost = _micro(usage.estimated_cost_usd)
+        if cost != _micro(
+            estimate_cost_usd(response.model, usage.prompt_tokens, usage.completion_tokens)
+        ):
+            raise RuntimeError("Inconsistent provider pricing")
         with self._transaction() as db:
             updated = db.execute(
                 """UPDATE charges SET state='SETTLED', prompt_tokens=?, completion_tokens=?,
@@ -189,7 +296,7 @@ class BatchBudget:
             )
             if updated.rowcount != 1:
                 raise RuntimeError("Unknown or already settled reservation")
-        if response.model != charge.model or response.used_fallback:
+        if response.model != charge.model or response.used_fallback or response.thinking_enabled:
             raise RuntimeError("Unexpected model change in controlled experiment")
         if cost > _micro(charge.estimated_reserved_usd):
             raise RuntimeError("Provider usage exceeded reservation. Stop this experiment.")

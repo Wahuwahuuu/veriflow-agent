@@ -18,10 +18,7 @@ import aiosqlite
 
 from veriflow.schemas import (
     DatasetSplit,
-    ExperienceRule,
     FailureCategory,
-    GateVerdict,
-    PatternType,
     RunMode,
     RunRecord,
     StepPhase,
@@ -30,7 +27,8 @@ from veriflow.schemas import (
     TaskStatus,
     utc_now,
 )
-from veriflow.store.checkpoints import CheckpointTransactions, Transaction
+from veriflow.store.checkpoints import Transaction
+from veriflow.store.experiences import ExperienceTransactions
 
 SQLITE_DDL = """
 PRAGMA journal_mode = WAL;
@@ -127,6 +125,45 @@ CREATE TABLE IF NOT EXISTS gate_audits (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS experience_versions (
+    version_tag TEXT PRIMARY KEY,
+    digest TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('frozen','rejected','promoted','published'))
+);
+
+CREATE TABLE IF NOT EXISTS retrieval_snapshots (
+    run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+    task_id TEXT NOT NULL,
+    version_tag TEXT NOT NULL,
+    rules_json TEXT NOT NULL,
+    PRIMARY KEY (run_id, task_id)
+);
+
+CREATE TABLE IF NOT EXISTS experience_injections (
+    run_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    exp_id TEXT NOT NULL REFERENCES experiences(exp_id),
+    settled INTEGER NOT NULL DEFAULT 0 CHECK(settled IN (0,1)),
+    PRIMARY KEY (run_id,task_id,exp_id),
+    FOREIGN KEY (run_id,task_id) REFERENCES retrieval_snapshots(run_id,task_id) ON DELETE CASCADE
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS experience_fts USING fts5(
+    rule_text, content='experiences', content_rowid='rowid', tokenize='porter unicode61'
+);
+CREATE TRIGGER IF NOT EXISTS experiences_ai AFTER INSERT ON experiences BEGIN
+    INSERT INTO experience_fts(rowid, rule_text) VALUES (new.rowid, new.rule_text);
+END;
+CREATE TRIGGER IF NOT EXISTS experiences_ad AFTER DELETE ON experiences BEGIN
+    INSERT INTO experience_fts(experience_fts, rowid, rule_text)
+        VALUES ('delete', old.rowid, old.rule_text);
+END;
+CREATE TRIGGER IF NOT EXISTS experiences_au AFTER UPDATE OF rule_text ON experiences BEGIN
+    INSERT INTO experience_fts(experience_fts, rowid, rule_text)
+        VALUES ('delete', old.rowid, old.rule_text);
+    INSERT INTO experience_fts(rowid, rule_text) VALUES (new.rowid, new.rule_text);
+END;
+
 CREATE INDEX IF NOT EXISTS idx_tasks_run_status_fail
     ON tasks (run_id, status, failure_category);
 CREATE INDEX IF NOT EXISTS idx_traces_run_err_created
@@ -138,7 +175,7 @@ CREATE INDEX IF NOT EXISTS idx_experiences_active_ver
 """
 
 
-class SQLiteStateStore(CheckpointTransactions):
+class SQLiteStateStore(ExperienceTransactions):
     backend_name = "sqlite_wal"
 
     def __init__(self, db_path: Path | str):
@@ -151,8 +188,20 @@ class SQLiteStateStore(CheckpointTransactions):
         self._conn = await aiosqlite.connect(str(self._db_path))
         self._conn.row_factory = aiosqlite.Row
         try:
+            old_fts = await (
+                await self._conn.execute("SELECT 1 FROM sqlite_master WHERE name='experience_fts'")
+            ).fetchone()
             await self._conn.executescript(SQLITE_DDL)
             async with self._transaction() as tx:
+                if not old_fts:
+                    await tx.execute(
+                        "INSERT INTO experience_fts(experience_fts) VALUES ('rebuild')"
+                    )
+                audits = await (await tx.execute("PRAGMA table_info(gate_audits)")).fetchall()
+                if all(c["name"] != "details_json" for c in audits):
+                    await tx.execute(
+                        "ALTER TABLE gate_audits ADD COLUMN details_json TEXT NOT NULL DEFAULT '{}'"
+                    )
                 columns = await (await tx.execute("PRAGMA table_info(tasks)")).fetchall()
                 if all(col["name"] != "lease_epoch" for col in columns):
                     await tx.execute(
@@ -350,116 +399,3 @@ class SQLiteStateStore(CheckpointTransactions):
                 )
             rows = await cur.fetchall()
             return [self._row_to_step(r) for r in rows]
-
-    async def save_experience(self, rule: ExperienceRule) -> None:
-        async with self._transaction():
-            conn = self._require_conn()
-            await conn.execute(
-                """
-                INSERT INTO experiences (
-                    exp_id, version_tag, pattern_type, lib_tags_json, error_category,
-                    rule_text, source_task_id, embedding_json, inject_count,
-                    pass_after_inject, active, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(exp_id) DO UPDATE SET
-                    version_tag = excluded.version_tag,
-                    rule_text = excluded.rule_text,
-                    embedding_json = excluded.embedding_json,
-                    active = excluded.active
-                """,
-                (
-                    rule.exp_id,
-                    rule.version_tag,
-                    rule.pattern_type.value,
-                    json.dumps(rule.lib_tags),
-                    rule.error_category.value,
-                    rule.rule_text,
-                    rule.source_task_id,
-                    json.dumps(rule.embedding) if rule.embedding is not None else None,
-                    rule.inject_count,
-                    rule.pass_after_inject,
-                    int(rule.active),
-                    rule.created_at.isoformat(),
-                ),
-            )
-
-    async def list_experiences(
-        self, *, active_only: bool = True, version_tag: str | None = None
-    ) -> list[ExperienceRule]:
-        async with self._guard:
-            conn = self._require_conn()
-            clauses: list[str] = []
-            params: list[Any] = []
-            if active_only:
-                clauses.append("active = 1")
-            if version_tag is not None:
-                clauses.append("version_tag = ?")
-                params.append(version_tag)
-            where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-            cur = await conn.execute(
-                f"SELECT * FROM experiences {where} ORDER BY created_at DESC", params
-            )
-            rows = await cur.fetchall()
-            return [
-                ExperienceRule(
-                    exp_id=r["exp_id"],
-                    version_tag=r["version_tag"],
-                    pattern_type=PatternType(r["pattern_type"]),
-                    lib_tags=json.loads(r["lib_tags_json"]),
-                    error_category=FailureCategory(r["error_category"]),
-                    rule_text=r["rule_text"],
-                    source_task_id=r["source_task_id"],
-                    embedding=json.loads(r["embedding_json"]) if r["embedding_json"] else None,
-                    inject_count=r["inject_count"],
-                    pass_after_inject=r["pass_after_inject"],
-                    active=bool(r["active"]),
-                    created_at=datetime.fromisoformat(r["created_at"]),
-                )
-                for r in rows
-            ]
-
-    async def update_experience_utility(self, exp_id: str, *, passed: bool) -> None:
-        async with self._transaction():
-            conn = self._require_conn()
-            await conn.execute(
-                """
-                UPDATE experiences
-                SET inject_count = inject_count + 1,
-                    pass_after_inject = pass_after_inject + ?
-                WHERE exp_id = ?
-                """,
-                (1 if passed else 0, exp_id),
-            )
-
-    async def promote_experiences(self, candidate_version: str, target_version: str) -> int:
-        async with self._transaction():
-            conn = self._require_conn()
-            cur = await conn.execute(
-                "UPDATE experiences SET version_tag = ? WHERE version_tag = ? AND active = 1",
-                (target_version, candidate_version),
-            )
-            return cur.rowcount
-
-    async def record_gate_audit(self, verdict: GateVerdict) -> None:
-        async with self._transaction():
-            conn = self._require_conn()
-            await conn.execute(
-                """
-                INSERT INTO gate_audits (
-                    audit_id, candidate_version, baseline_version, anchor_total,
-                    newly_passed, regressed, net_gain, approved, reason, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    verdict.audit_id,
-                    verdict.candidate_version,
-                    verdict.baseline_version,
-                    verdict.anchor_total,
-                    verdict.newly_passed,
-                    verdict.regressed,
-                    verdict.net_gain,
-                    int(verdict.approved),
-                    verdict.reason,
-                    verdict.created_at.isoformat(),
-                ),
-            )

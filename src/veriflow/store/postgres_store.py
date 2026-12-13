@@ -18,10 +18,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from veriflow.schemas import (
     DatasetSplit,
-    ExperienceRule,
     FailureCategory,
-    GateVerdict,
-    PatternType,
     RunMode,
     RunRecord,
     StepPhase,
@@ -30,10 +27,11 @@ from veriflow.schemas import (
     TaskStatus,
     utc_now,
 )
-from veriflow.store.checkpoints import CheckpointTransactions, Transaction
+from veriflow.store.checkpoints import Transaction
+from veriflow.store.experiences import ExperienceTransactions
 
 
-class PostgresStateStore(CheckpointTransactions):
+class PostgresStateStore(ExperienceTransactions):
     backend_name = "postgres"
 
     def __init__(self, database_url: str, *, schema_path: Path | None = None):
@@ -239,122 +237,3 @@ class PostgresStateStore(CheckpointTransactions):
                     (run_id, task_id),
                 )
             return [self._row_to_step(r) for r in await cur.fetchall()]
-
-    async def save_experience(self, rule: ExperienceRule) -> None:
-        vec_literal = (
-            "[" + ",".join(f"{x:.6f}" for x in rule.embedding) + "]"
-            if rule.embedding is not None
-            else None
-        )
-        async with self._require_pool().connection() as conn:
-            await conn.execute(
-                """
-                INSERT INTO experiences (
-                    exp_id, version_tag, pattern_type, lib_tags, error_category,
-                    rule_text, source_task_id, embedding, inject_count,
-                    pass_after_inject, active, created_at
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s::vector, %s, %s, %s, %s)
-                ON CONFLICT (exp_id) DO UPDATE SET
-                    version_tag = EXCLUDED.version_tag,
-                    rule_text = EXCLUDED.rule_text,
-                    embedding = EXCLUDED.embedding,
-                    active = EXCLUDED.active
-                """,
-                (
-                    rule.exp_id,
-                    rule.version_tag,
-                    rule.pattern_type.value,
-                    rule.lib_tags,
-                    rule.error_category.value,
-                    rule.rule_text,
-                    rule.source_task_id,
-                    vec_literal,
-                    rule.inject_count,
-                    rule.pass_after_inject,
-                    rule.active,
-                    rule.created_at,
-                ),
-            )
-            await conn.commit()
-
-    async def list_experiences(
-        self, *, active_only: bool = True, version_tag: str | None = None
-    ) -> list[ExperienceRule]:
-        clauses: list[str] = []
-        params: list[Any] = []
-        if active_only:
-            clauses.append("active = TRUE")
-        if version_tag is not None:
-            clauses.append("version_tag = %s")
-            params.append(version_tag)
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        async with self._require_pool().connection() as conn:
-            cur = await conn.execute(
-                f"SELECT exp_id, version_tag, pattern_type, lib_tags, error_category, "
-                f"rule_text, source_task_id, inject_count, pass_after_inject, active, created_at "
-                f"FROM experiences {where} ORDER BY created_at DESC",
-                params,
-            )
-            rows = await cur.fetchall()
-            return [
-                ExperienceRule(
-                    exp_id=r["exp_id"],
-                    version_tag=r["version_tag"],
-                    pattern_type=PatternType(r["pattern_type"]),
-                    lib_tags=list(r["lib_tags"] or []),
-                    error_category=FailureCategory(r["error_category"]),
-                    rule_text=r["rule_text"],
-                    source_task_id=r["source_task_id"],
-                    inject_count=r["inject_count"],
-                    pass_after_inject=r["pass_after_inject"],
-                    active=r["active"],
-                    created_at=r["created_at"],
-                )
-                for r in rows
-            ]
-
-    async def update_experience_utility(self, exp_id: str, *, passed: bool) -> None:
-        async with self._require_pool().connection() as conn:
-            await conn.execute(
-                """
-                UPDATE experiences
-                SET inject_count = inject_count + 1,
-                    pass_after_inject = pass_after_inject + %s
-                WHERE exp_id = %s
-                """,
-                (1 if passed else 0, exp_id),
-            )
-            await conn.commit()
-
-    async def promote_experiences(self, candidate_version: str, target_version: str) -> int:
-        async with self._require_pool().connection() as conn:
-            cur = await conn.execute(
-                "UPDATE experiences SET version_tag = %s WHERE version_tag = %s AND active = TRUE",
-                (target_version, candidate_version),
-            )
-            await conn.commit()
-            return int(cur.rowcount or 0)
-
-    async def record_gate_audit(self, verdict: GateVerdict) -> None:
-        async with self._require_pool().connection() as conn:
-            await conn.execute(
-                """
-                INSERT INTO gate_audits (
-                    audit_id, candidate_version, baseline_version, anchor_total,
-                    newly_passed, regressed, net_gain, approved, reason, created_at
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                """,
-                (
-                    verdict.audit_id,
-                    verdict.candidate_version,
-                    verdict.baseline_version,
-                    verdict.anchor_total,
-                    verdict.newly_passed,
-                    verdict.regressed,
-                    verdict.net_gain,
-                    verdict.approved,
-                    verdict.reason,
-                    verdict.created_at,
-                ),
-            )
-            await conn.commit()

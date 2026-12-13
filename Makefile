@@ -1,4 +1,4 @@
-.PHONY: test-infra test-chaos bench-pg m3-verify
+.PHONY: test-rsi test-infra test-chaos bench-pg m3-verify
 .PHONY: sync-eval build-manifest bench-docker test-docker
 .PHONY: help sync lint typecheck test check check-api serve worker smoke infra-up infra-down sandbox-build bench
 
@@ -6,6 +6,7 @@ UV ?= uv
 TRIALS ?= 20
 
 help:
+	@echo '  make test-rsi       Run synthetic RSI and live PostgreSQL retrieval tests'
 	@echo '  make test-infra     Require live PostgreSQL + Redis and middleware contract tests'
 	@echo '  make test-chaos     Run seven worker fault scenarios with real Docker and no model credentials'
 	@echo '  make bench-pg       Benchmark a disposable 100k-row PostgreSQL schema'
@@ -94,3 +95,6 @@ m3-verify: infra-up
 	$(MAKE) test-infra
 	$(MAKE) test-chaos
 	$(MAKE) bench-pg
+
+test-rsi:
+	VERIFLOW_REQUIRE_INFRA=1 $(UV) run --no-sync pytest -vv --tb=short tests/test_rsi_*.py tests/test_postgres_retrieval.py tests/test_blind_ablation.py

@@ -205,3 +205,54 @@ class RerankProvider(Protocol):
     async def rerank(
         self, query: str, documents: list[str], top_n: int = 3
     ) -> list[tuple[int, float]]: ...
+
+
+@runtime_checkable
+class ExperienceStore(StateStore, Protocol):
+    """Versioned recall, immutable per-task decisions and transactional gate writes."""
+
+    async def hybrid_recall(
+        self,
+        *,
+        query: str,
+        lib_tags: list[str],
+        vector: list[float] | None,
+        version_tag: str,
+        exclude_source: str,
+        limit: int = 12,
+    ) -> list[tuple[ExperienceRule, float]]: ...
+
+    async def retrieval_snapshot(
+        self, run_id: str, task_id: str
+    ) -> list[ExperienceRule] | None: ...
+
+    async def save_retrieval_snapshot(
+        self, run_id: str, task_id: str, rules: list[ExperienceRule], *, epoch: int | None = None
+    ) -> None: ...
+
+    async def apply_calibration(self, run_id: str) -> int: ...
+
+    async def freeze_bank(self, version: str) -> str: ...
+
+    async def verify_bank(self, version: str, digest: str) -> None: ...
+
+    async def commit_gate(
+        self,
+        verdict: GateVerdict,
+        *,
+        target_version: str,
+        digest: str,
+        evidence: dict[str, object],
+    ) -> None: ...
+
+
+@runtime_checkable
+class MeteredEmbedding(EmbeddingProvider, Protocol):
+    async def embed_with_usage(self, texts: list[str]) -> tuple[list[list[float]], int]: ...
+
+
+@runtime_checkable
+class MeteredReranker(RerankProvider, Protocol):
+    async def rerank_with_usage(
+        self, query: str, documents: list[str], top_n: int
+    ) -> tuple[list[tuple[int, float]], int]: ...

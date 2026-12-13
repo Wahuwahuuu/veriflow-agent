@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import random
 import time
 from typing import Any, cast
@@ -19,7 +20,7 @@ import httpx
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI, RateLimitError
 
 from veriflow.config import Settings
-from veriflow.llm.budget import estimate_cost_usd
+from veriflow.llm.budget import InvalidBillablePayload, estimate_cost_usd
 from veriflow.observability.metrics import LLM_REQUESTS_TOTAL, LLM_TOKENS_TOTAL, LLM_TTFT_SECONDS
 from veriflow.schemas import LLMResponse, LLMUsage
 
@@ -154,9 +155,14 @@ class OpenAICompatibleLLMClient:
                         chunks.append(delta.content)
                 usage = getattr(chunk, "usage", None)
                 if usage is not None:
-                    prompt_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
+                    prompt_tokens = _positive_usage(getattr(usage, "prompt_tokens", None))
                     reported = getattr(usage, "completion_tokens", None)
-                    completion_tokens = int(reported) if reported is not None else None
+                    if type(reported) is not int or reported < 0:
+                        raise UsageUnavailable("Missing or invalid completion usage")
+                    completion_tokens = reported
+                    total = getattr(usage, "total_tokens", None)
+                    if total is not None and total != prompt_tokens + reported:
+                        raise UsageUnavailable("Inconsistent completion usage")
 
         latency_ms = (time.perf_counter() - t0) * 1000.0
         if ttft_ms == 0.0:
@@ -198,6 +204,41 @@ class OpenAICompatibleLLMClient:
         )
 
 
+def _positive_usage(value: object) -> int:
+    if type(value) is not int or value <= 0:
+        raise UsageUnavailable("Missing or invalid retrieval usage")
+    return value
+
+
+def validate_vector(values: list[float]) -> list[float]:
+    if (
+        len(values) != 1024
+        or not any(values)
+        or not all(type(v) in (int, float) and math.isfinite(v) and abs(v) < 3.4e38 for v in values)
+    ):
+        raise ValueError("Expected a nonzero finite 1024-D embedding")
+    return values
+
+
+def validate_ranking(
+    ranking: list[tuple[int, float]], n: int, top_n: int
+) -> list[tuple[int, float]]:
+    if (
+        top_n < 1
+        or len(ranking) != min(top_n, n)
+        or any(
+            type(i) is not int
+            or not 0 <= i < n
+            or type(score) not in (int, float)
+            or not math.isfinite(score)
+            for i, score in ranking
+        )
+        or len({i for i, _ in ranking}) != len(ranking)
+    ):
+        raise ValueError("Invalid or incomplete reranking")
+    return sorted(ranking, key=lambda pair: (-pair[1], pair[0]))
+
+
 class OpenAIEmbeddingClient:
     """Async embedding client using `EMBEDDING_MODEL` (text-embedding-v4)."""
 
@@ -216,11 +257,34 @@ class OpenAIEmbeddingClient:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
+        return (await self.embed_with_usage(texts))[0]
+
+    async def aclose(self) -> None:
+        await self._client.close()
+
+    async def embed_with_usage(self, texts: list[str]) -> tuple[list[list[float]], int]:
+        if not 1 <= len(texts) <= 10 or not all(t.strip() for t in texts):
+            raise ValueError("Embedding batch must contain one to ten texts")
         resp = await self._client.embeddings.create(
             model=self._settings.embedding_model,
+            dimensions=1024,
+            encoding_format="float",
             input=texts,
         )
-        return [list(item.embedding) for item in resp.data]
+        tokens = _positive_usage(getattr(getattr(resp, "usage", None), "total_tokens", None))
+        try:
+            if (
+                len(resp.data) != len(texts)
+                or any(type(item.index) is not int for item in resp.data)
+                or sorted(item.index for item in resp.data) != list(range(len(texts)))
+            ):
+                raise ValueError("Missing or duplicate embedding index")
+            return [
+                validate_vector(list(item.embedding))
+                for item in sorted(resp.data, key=lambda v: v.index)
+            ], tokens
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise InvalidBillablePayload(tokens) from exc
 
 
 class HttpRerankClient:
@@ -240,6 +304,13 @@ class HttpRerankClient:
         if not documents:
             return []
 
+        return (await self.rerank_with_usage(query, documents, top_n))[0]
+
+    async def rerank_with_usage(
+        self, query: str, documents: list[str], top_n: int
+    ) -> tuple[list[tuple[int, float]], int]:
+        if not query.strip() or not documents or top_n < 1 or not all(d.strip() for d in documents):
+            raise ValueError("Invalid rerank request")
         url = self._settings.rerank_url
         auth_scheme = "Bearer"
         headers = {
@@ -267,11 +338,13 @@ class HttpRerankClient:
             resp.raise_for_status()
             data = resp.json()
 
-        raw_results = data.get("output", {}).get("results") or data.get("results") or []
-        ranked: list[tuple[int, float]] = []
-        for item in raw_results:
-            idx = int(item.get("index", 0))
-            score = float(item.get("relevance_score", item.get("score", 0.0)))
-            ranked.append((idx, score))
-        ranked.sort(key=lambda pair: pair[1], reverse=True)
-        return ranked[:top_n]
+        tokens = _positive_usage((data.get("usage") or {}).get("total_tokens"))
+        try:
+            raw_results = data.get("output", {}).get("results") or data.get("results") or []
+            ranked = [
+                (item.get("index"), item.get("relevance_score", item.get("score")))
+                for item in raw_results
+            ]
+            return validate_ranking(ranked, len(documents), top_n), tokens
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise InvalidBillablePayload(tokens) from exc

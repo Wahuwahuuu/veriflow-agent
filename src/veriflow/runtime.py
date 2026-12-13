@@ -59,7 +59,16 @@ class RuntimeContainer:
             try:
                 await self.queue.close()
             finally:
-                await self.store.close()
+                try:
+                    await self.store.close()
+                finally:
+                    await self.close_clients()
+
+    async def close_clients(self) -> None:
+        if isinstance(self.embedding, OpenAIEmbeddingClient):
+            await self.embedding.aclose()
+        if isinstance(self.llm, OpenAICompatibleLLMClient):
+            await self.llm.aclose()
 
 
 def build_runtime(
@@ -104,17 +113,23 @@ def build_runtime(
 
     llm: LLMProvider | None = llm_override
     if llm is None and cfg.resolve_openai_api_key() is not None:
-        llm = OpenAICompatibleLLMClient(cfg)
+        llm = (
+            OpenAICompatibleLLMClient(cfg, max_retries=1, allow_fallback=False)
+            if batch_budget
+            else OpenAICompatibleLLMClient(cfg)
+        )
 
     embedding: EmbeddingProvider | None = None
-    if batch_budget is None and cfg.resolve_openai_api_key() is not None:
+    if cfg.resolve_openai_api_key() is not None:
         embedding = OpenAIEmbeddingClient(cfg)
 
     reranker: RerankProvider | None = None
-    if batch_budget is None and cfg.resolve_rerank_api_key() is not None and cfg.rerank_url:
+    if cfg.resolve_rerank_api_key() is not None and cfg.rerank_url:
         reranker = HttpRerankClient(cfg)
 
-    retriever = HybridExperienceRetriever(store=store, embedding=embedding, reranker=reranker)
+    retriever = HybridExperienceRetriever(
+        store=store, embedding=embedding, reranker=reranker, budget=batch_budget
+    )
     harness = (
         HarnessEngine(
             settings=cfg,
